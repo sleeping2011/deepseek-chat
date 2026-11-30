@@ -29,6 +29,10 @@ COPY tests /checks/tests
 RUN node /checks/tests/library-smoke.mjs
 RUN pnpm install --frozen-lockfile \
  && pnpm build
+COPY studio/chat-link.js /tmp/chat-link.js
+RUN cp /tmp/chat-link.js /app/dist/studio-link.js \
+ && sed -i 's#</body>#<script defer src="/studio-link.js"></script></body>#' /app/dist/index.html \
+ && grep -q studio-link.js /app/dist/index.html
 
 # Digest pinned (verified 2026-11-13 via Docker Hub registry API; re-pin on updates).
 FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
