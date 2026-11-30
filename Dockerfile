@@ -32,6 +32,7 @@ FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9
 
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv
+COPY studio /srv/studio
 
 EXPOSE 8080
 # The stock caddy image CMD runs `caddy run --config /etc/caddy/Caddyfile` —
