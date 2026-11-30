@@ -24,6 +24,9 @@ RUN git clone https://github.com/deepseek-ai/chat-demo.git . \
 # __API_ORIGIN__ keeps its build-time default https://api.deepseek.com:
 # the browser talks to the DeepSeek API directly (CORS is open), and proxying the
 # origin would degrade title generation, server-side search, files and TTS.
+COPY studio /checks/studio
+COPY tests /checks/tests
+RUN node /checks/tests/library-smoke.mjs
 RUN pnpm install --frozen-lockfile \
  && pnpm build
 
