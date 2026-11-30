@@ -1,16 +1,16 @@
 "use strict";
 const $=id=>document.getElementById(id), key="creative-studio-library-v1";
-let data=[],active=null,dirty=false;
+let data=[],active=null,dirty=false,lastRaw=null;
 function note(s){$("status").textContent=s}
-try{const parsed=JSON.parse(localStorage.getItem(key)||"[]"); if(Array.isArray(parsed))data=parsed;}catch{note("读取本地资料失败，请导入备份。")}
-function store(next){try{localStorage.setItem(key,JSON.stringify(next));data=next;return true}catch{note("保存失败：浏览器存储不足或不可用。请立即导出备份。");return false}}
+try{lastRaw=localStorage.getItem(key);const parsed=JSON.parse(lastRaw||"[]"); if(Array.isArray(parsed))data=parsed;}catch{note("读取本地资料失败，请导入备份。")}
+function store(next){try{if(localStorage.getItem(key)!==lastRaw){note("另一标签页已更新资料。请先复制未保存正文，再刷新页面。");return false}const raw=JSON.stringify(next);localStorage.setItem(key,raw);lastRaw=raw;data=next;return true}catch{note("保存失败：浏览器存储不足或不可用。请立即导出备份。");return false}}
 function current(){return data.find(x=>x.id===active)}
 function snapshot(){return {title:$("title").value.trim()||"未命名",kind:$("kind").value,body:$("body").value}}
 function count(){ $("count").textContent="字符数："+Array.from($("body").value).length; $("left").textContent=$("body").value }
 function allow(){return !dirty||confirm("有未保存修改，是否继续？")}
 function openItem(id){if(!allow())return;active=id;const x=current();$("title").value=x?.title||"";$("kind").value=x?.kind||"写作笔记";$("body").value=x?.body||"";dirty=false;render();count()}
 function option(sel,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;sel.append(o)}
-function render(){const q=$("search").value.toLowerCase(),list=$("list");list.replaceChildren();for(const x of data.filter(x=>(!$("filter").value||x.kind===$("filter").value)&&(x.title+" "+x.body).toLowerCase().includes(q))){const b=document.createElement("button");b.textContent=x.kind+" · "+x.title;b.setAttribute("aria-current",String(x.id===active));b.onclick=()=>openItem(x.id);list.append(b)}
+function render(){$("metrics").textContent="稿件 "+data.filter(x=>x.kind==="稿件").length+" 份；当前资料总字符 "+data.reduce((n,x)=>n+Array.from(x.body).length,0)+"；历史版本 "+data.reduce((n,x)=>n+x.versions.length,0)+" 个";const q=$("search").value.toLowerCase(),list=$("list");list.replaceChildren();for(const x of data.filter(x=>(!$("filter").value||x.kind===$("filter").value)&&(x.title+" "+x.body).toLowerCase().includes(q))){const b=document.createElement("button");b.textContent=x.kind+" · "+x.title;b.setAttribute("aria-current",String(x.id===active));b.onclick=()=>openItem(x.id);list.append(b)}
 $("summary").textContent="共 "+data.length+" 份资料 · "+data.reduce((n,x)=>n+x.versions.length,0)+" 个版本";const v=$("versions");v.replaceChildren();option(v,"","选择版本");(current()?.versions||[]).forEach((x,i)=>option(v,String(i),new Date(x.at).toLocaleString()+" · "+x.title));const c=$("compare"),prior=c.value;c.replaceChildren();option(c,"","请选择");data.forEach(x=>option(c,x.id,x.title));if(data.some(x=>x.id===prior))c.value=prior;showCompare()}
 function showCompare(){$("right").textContent=data.find(x=>x.id===$("compare").value)?.body||""}
 function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
@@ -29,3 +29,6 @@ $("duplicate").onclick=()=>{const s=snapshot();if(!allow())return;active=null;$(
 $("health").onclick=async()=>{let lines=[];try{const r=await fetch("/health",{cache:"no-store"});lines.push("服务器："+(r.ok&&(await r.text()).trim()==="ok"?"正常":"异常（"+r.status+"）"))}catch{lines.push("服务器：连接失败")}try{const k=key+"-probe";localStorage.setItem(k,"1");if(localStorage.getItem(k)!=="1")throw Error();localStorage.removeItem(k);lines.push("浏览器存储：可读写")}catch{lines.push("浏览器存储：不可用")}lines.push("资料备份大小："+new Blob([JSON.stringify(data)]).size+" 字节");lines.push("此检查不调用模型，不读取密钥，不代表 API 生成成功。");$("healthResult").textContent=lines.join("\n")};
 
 $("word").onclick=()=>{try{const s=snapshot();download(s.title.replace(/[\\/:*?"<>|]/g,"_")+".docx",StudioDocx.create(s.title,s.body),"application/vnd.openxmlformats-officedocument.wordprocessingml.document");note("已生成 Word 文档。")}catch{note("Word 导出失败，请尝试 TXT 或 Markdown。")}};
+
+$("pasteDraft").onclick=async()=>{if(!allow())return;try{const body=await navigator.clipboard.readText();if(!body.trim()){note("剪贴板没有文本。");return}if(!confirm("将剪贴板文字载入为新稿件？"))return;active=null;$("title").value="导入稿件 "+new Date().toLocaleDateString();$("kind").value="稿件";$("body").value=body;dirty=true;render();count();note("已载入新稿件，确认内容后保存。")}catch{note("无法读取剪贴板，请新建稿件并按 Ctrl+V 粘贴。")}};
+window.addEventListener("storage",e=>{if(e.key===key||e.key===null)note("其他标签页的资料发生变化。请保存未提交的正文副本，再刷新。")});
