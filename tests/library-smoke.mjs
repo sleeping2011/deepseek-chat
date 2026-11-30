@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+import {randomUUID} from 'node:crypto';
+const code=fs.readFileSync(new URL('../studio/app.js',import.meta.url),'utf8');
+const storage=new Map();
+function setup(){
+ const nodes=new Map();
+ function node(){return {value:'',textContent:'',children:[],replaceChildren(){this.children=[];this.value=''},append(x){this.children.push(x)},setAttribute(){},click(){this.onclick?.()}}}
+ const get=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
+ const ctx=vm.createContext({document:{getElementById:get,createElement:node},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},crypto:{randomUUID},confirm:()=>true,window:{addEventListener(){}},console});
+ new vm.Script(code).runInContext(ctx);
+ return get;
+}
+let get=setup();
+get('title').value='Sample';
+get('body').value='First draft';
+get('save').onclick();
+let items=JSON.parse(storage.get('creative-studio-library-v1'));
+assert.equal(items.length,1);
+assert.equal(items[0].body,'First draft');
+get('body').value='Second draft';
+get('save').onclick();
+items=JSON.parse(storage.get('creative-studio-library-v1'));
+assert.equal(items[0].versions.length,2);
+get('versions').value='1';
+get('restore').onclick();
+assert.equal(get('body').value,'First draft');
+get('save').onclick();
+get=setup();
+assert.equal(get('body').value,'First draft');
+get('new').onclick();
+get('title').value='Another';
+get('body').value='Separate draft';
+get('save').onclick();
+get('compare').value=JSON.parse(storage.get('creative-studio-library-v1'))[1].id;
+get('compare').onchange();
+assert.equal(get('right').textContent,'First draft');
+get('search').value='Another';
+get('search').oninput();
+assert.equal(get('list').children.length,1);
+get('remove').onclick();
+assert.equal(JSON.parse(storage.get('creative-studio-library-v1')).length,1);
+console.log('PASS: create, save versions, restore, reload, compare, search, delete');
