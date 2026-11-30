@@ -1,0 +1,26 @@
+"use strict";
+const $=id=>document.getElementById(id), key="creative-studio-library-v1";
+let data=[],active=null,dirty=false;
+function note(s){$("status").textContent=s}
+try{const parsed=JSON.parse(localStorage.getItem(key)||"[]"); if(Array.isArray(parsed))data=parsed;}catch{note("读取本地资料失败，请导入备份。")}
+function store(next){try{localStorage.setItem(key,JSON.stringify(next));data=next;return true}catch{note("保存失败：浏览器存储不足或不可用。请立即导出备份。");return false}}
+function current(){return data.find(x=>x.id===active)}
+function snapshot(){return {title:$("title").value.trim()||"未命名",kind:$("kind").value,body:$("body").value}}
+function count(){ $("count").textContent="字符数："+Array.from($("body").value).length; $("left").textContent=$("body").value }
+function allow(){return !dirty||confirm("有未保存修改，是否继续？")}
+function openItem(id){if(!allow())return;active=id;const x=current();$("title").value=x?.title||"";$("kind").value=x?.kind||"写作笔记";$("body").value=x?.body||"";dirty=false;render();count()}
+function option(sel,value,label){const o=document.createElement("option");o.value=value;o.textContent=label;sel.append(o)}
+function render(){const q=$("search").value.toLowerCase(),list=$("list");list.replaceChildren();for(const x of data.filter(x=>(x.title+" "+x.body).toLowerCase().includes(q))){const b=document.createElement("button");b.textContent=x.kind+" · "+x.title;b.setAttribute("aria-current",String(x.id===active));b.onclick=()=>openItem(x.id);list.append(b)}
+const v=$("versions");v.replaceChildren();option(v,"","选择版本");(current()?.versions||[]).forEach((x,i)=>option(v,String(i),new Date(x.at).toLocaleString()+" · "+x.title));const c=$("compare"),prior=c.value;c.replaceChildren();option(c,"","请选择");data.forEach(x=>option(c,x.id,x.title));if(data.some(x=>x.id===prior))c.value=prior;showCompare()}
+function showCompare(){$("right").textContent=data.find(x=>x.id===$("compare").value)?.body||""}
+function download(name,content,type){const u=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$("new").onclick=()=>openItem(null);$("search").oninput=render;$("compare").onchange=showCompare;
+for(const id of ["title","kind","body"])$(id).oninput=()=>{dirty=true;count()};
+$("save").onclick=()=>{const s=snapshot(),old=current(),at=new Date().toISOString(),id=old?.id||crypto.randomUUID(),entry={id,...s,updated:at,versions:[{...s,at},...(old?.versions||[])]};if(store([entry,...data.filter(x=>x.id!==id)])){active=id;dirty=false;render();note("已保存新版本。")}};
+$("restore").onclick=()=>{const v=$("versions").value;if(v==="")return;const x=current()?.versions[Number(v)];if(!x||!allow())return;$("title").value=x.title;$("kind").value=x.kind;$("body").value=x.body;dirty=true;count();note("已载入旧版本，点击保存可另存新版本。")};
+$("remove").onclick=()=>{if(!current()||!confirm("删除此资料及全部版本？"))return;if(store(data.filter(x=>x.id!==active))){dirty=false;openItem(null);note("已删除。")}};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("body").value);note("已复制。")}catch{note("复制失败，请手动选择正文。")}};
+$("txt").onclick=()=>download(snapshot().title.replace(/[\\/:*?"<>|]/g,"_")+".txt",$("body").value,"text/plain;charset=utf-8");
+$("backup").onclick=()=>download("creative-studio-backup.json",JSON.stringify({version:1,items:data},null,2),"application/json");
+$("import").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>20000000)throw Error("文件过大");const x=JSON.parse(await f.text());const valid=v=>v&&typeof v.title==="string"&&typeof v.body==="string"&&["写作笔记","故事构思","稿件","编辑规范"].includes(v.kind);if(x.version!==1||!Array.isArray(x.items)||!x.items.every(v=>valid(v)&&Array.isArray(v.versions)&&v.versions.every(w=>valid(w)&&typeof w.at==="string")))throw Error("备份格式错误");if(!confirm("导入为新资料，保留当前资料？"))return;const items=x.items.map(v=>({id:crypto.randomUUID(),title:v.title,kind:v.kind,body:v.body,updated:new Date().toISOString(),versions:v.versions.map(w=>({title:w.title,kind:w.kind,body:w.body,at:w.at}))}));if(store([...items,...data])){render();note("导入成功。")}}catch(err){note("导入失败："+err.message)}finally{e.target.value=""}};
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});openItem(data[0]?.id||null);
