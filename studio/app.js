@@ -32,3 +32,15 @@ $("word").onclick=()=>{try{const s=snapshot();download(s.title.replace(/[\\/:*?"
 
 $("pasteDraft").onclick=async()=>{if(!allow())return;try{const body=await navigator.clipboard.readText();if(!body.trim()){note("剪贴板没有文本。");return}if(!confirm("将剪贴板文字载入为新稿件？"))return;active=null;$("title").value="导入稿件 "+new Date().toLocaleDateString();$("kind").value="稿件";$("body").value=body;dirty=true;render();count();note("已载入新稿件，确认内容后保存。")}catch{note("无法读取剪贴板，请新建稿件并按 Ctrl+V 粘贴。")}};
 window.addEventListener("storage",e=>{if(e.key===key||e.key===null)note("其他标签页的资料发生变化。请保存未提交的正文副本，再刷新。")});
+
+let archived=[];
+async function refreshArchives(){
+ archived=await StudioArchive.list();
+ const sel=$("archiveSelect");sel.replaceChildren();
+ option(sel,"","选择数据库快照");
+ for(const x of archived)option(sel,x.id,new Date(x.at).toLocaleString()+" · "+x.count+" 份资料");
+ $("archiveStatus").textContent="共 "+archived.length+" 个本地数据库快照";
+}
+$("archiveSave").onclick=async()=>{const btn=$("archiveSave");btn.disabled=true;try{const raw=localStorage.getItem(key);if(raw!==lastRaw)throw Error("其他标签页已有更新，请刷新后再备份");const result=await StudioArchive.archive(raw);await refreshArchives();$("archiveSelect").value=result.id;$("archiveStatus").textContent="已写入并校验 "+result.count+" 份资料；原数据未删除。"}catch(e){$("archiveStatus").textContent="备份失败："+e.message}finally{btn.disabled=false}};
+$("archiveList").onclick=async()=>{try{await refreshArchives()}catch(e){$("archiveStatus").textContent="读取失败："+e.message}};
+$("archiveExport").onclick=()=>{try{const x=archived.find(a=>a.id===$("archiveSelect").value);if(!x)throw Error("请先选择快照");download("studio-snapshot-"+x.at.replace(/[:.]/g,"-")+".json",JSON.stringify({version:1,items:StudioArchive.validate(x.raw)},null,2),"application/json");$("archiveStatus").textContent="已生成恢复备份，可通过原 JSON 导入功能恢复。"}catch(e){$("archiveStatus").textContent=e.message}};
