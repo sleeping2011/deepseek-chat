@@ -72,3 +72,18 @@ second('save').onclick();
 assert.equal(JSON.parse(storage.get('creative-studio-library-v1'))[0].body,'Updated elsewhere');
 assert.ok(second('status').textContent.includes('另一标签页'));
 console.log('PASS: category filtering and stale-tab overwrite protection');
+
+const archiveContext=vm.createContext({});
+new vm.Script(fs.readFileSync(new URL('../studio/archive.js',import.meta.url),'utf8')).runInContext(archiveContext);
+const archive=archiveContext.StudioArchive;
+const original=storage.get('creative-studio-library-v1');
+assert.equal(JSON.stringify(archive.validate(original)),original);
+assert.equal(archive.validate(null).length,0);
+assert.throws(()=>archive.validate('{}'));
+assert.throws(()=>archive.validate('[{"title":"broken"}]'));
+const duplicate=JSON.parse(original);
+duplicate.push(duplicate[0]);
+assert.throws(()=>archive.validate(JSON.stringify(duplicate)));
+await assert.rejects(()=>archive.archive(original),/IndexedDB/);
+assert.equal(storage.get('creative-studio-library-v1'),original);
+console.log('PASS: archive validation, duplicate rejection, unavailable database and legacy preservation');
