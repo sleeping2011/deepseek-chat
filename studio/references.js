@@ -31,7 +31,14 @@ function validate(value){
 function composeChatMessage(text,config){
  const slots=validate(config).references.filter(s=>s.material.trim()).map(s=>{
   const i=TYPES.findIndex(t=>t[0]===s.id),rule=RULES[i];
-  const item={模块:s.name,选择方式:s.mode==="random"?"随机":"人为指定"};
+  const guidance=[
+   "提取所选女角色的初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机，作为新作品人物设定参考。",
+   "提取所选女角色的发展弧线及4个关键转折、高光或冲击节点，作为新作品人物发展参考。",
+   "提炼所选情节的事件场面、意外变化、冲突交互，作为新作品的情节结构参考。",
+   "参考所选场景的组织和表现方式；仅对原创、公版或获授权素材直接使用或迁移。",
+   "根据资源说明和主指令使用此项资料。"
+  ];
+  const item={模块:s.name,选择方式:s.mode==="random"?"随机":"人为指定",参考用途:guidance[i]};
   if(s.mode==="random"){
    if(s.n!==null)item.数量=s.n;
    const pair=rule?.choices[s.selector??0];
