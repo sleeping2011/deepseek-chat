@@ -6,8 +6,8 @@ const TYPES=[["character","人物底色","个角色",2],["trajectory","人物轨
 // Read-only reference guidance for ordinary, non-explicit fiction.
 // This catalog is displayed locally; it is never injected into chat requests.
 const RULES=Object.freeze([
- {e:"按指定条件选取 __ 个角色，记录其初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机。",u:"以所选人物特征为参考，形成新作品中等数量角色的初始配置。",choices:[["第","个登场的角色"],["最令人","的角色"],["戏份第","多的角色"],["具有","特征的角色"],["与主角具有","关系的角色"],["",""]]},
- {e:"选取 1 个角色的发展弧线，记录 4 个关键转折、高光或冲击节点，形成人物弧线。",u:"以所选人物弧线为参考，设置新作品中相应角色的发展节点。",choices:[["第","个登场的角色"],["经历","变化的角色"],["人物发展最","的角色"],["在第","章发生重要变化的角色"],["",""]]},
+ {e:"按指定条件选取 __ 个角色，记录其初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机。",u:"以所选人物特征为参考，形成新作品中等数量角色的初始配置。",choices:[["第","个登场的女角色"],["最令人","的女角色"],["戏份第","多的女角色"],["具有","特征的女角色"],["与主角具有","关系的女角色"],["",""]]},
+ {e:"选取 1 个角色的发展弧线，记录 4 个关键转折、高光或冲击节点，形成人物弧线。",u:"以所选人物弧线为参考，设置新作品中相应角色的发展节点。",choices:[["第","个登场的女角色"],["经历","变化的女角色"],["人物发展最","的女角色"],["在第","章发生重要变化的女角色"],["",""]]},
  {e:"按指定条件选取 __ 个普通情节，提炼其事件场面、意外变化、冲突交互。",u:"以提取的情节结构为参考，替换新作品中等数量的背景事件。",choices:[["第","个重要情节"],["最令人","的情节"],["涉及","的情节"],["故事约","字处的情节"],["以","为核心冲突的情节"],["",""]]},
  {e:"选取 __ 个 __ 普通非露骨场景，将完整描写过程作为正文相应段落的参考。",u:"正文出现相应普通事件时，可按顺序参考场景组织与表现方式；仅对原创、公版或获授权素材直接使用或迁移。",choices:[]}
 ]);
@@ -50,10 +50,10 @@ for(const [i,s] of state.entries()){
  const rule=RULES[i];let selector=null,selectorValue=null,updateChoice=()=>{};
  function words(parent,t){const span=el("span",t);parent.append(span);return span}
  const endings=[
- "的角色，记录其初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机。",
- "的角色的发展弧线，记录4个关键转折、高光或冲击节点，形成人物弧线。",
+ "的女角色，记录其初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机。",
+ "的女角色的发展弧线，记录4个关键转折、高光或冲击节点，形成人物弧线。",
  "的情节，提炼其事件场面、意外变化、冲突交互。",
- "的普通非露骨场景，作为正文相应段落的参考。",
+ "场景，作为正文相应段落的参考。",
  "的资料。"
  ];
  words(randomBox,i===1?"选取1个":"选取");
@@ -63,11 +63,11 @@ for(const [i,s] of state.entries()){
   selectorValue=el("input");selectorValue.className="ref-variable";selectorValue.setAttribute("aria-label","定位句式变量");group.append(selectorValue);const after=words(group,"");
   selector=el("select");selector.className="ref-template-menu";selector.setAttribute("aria-label","选择定位句式");
   for(const [j,pair] of rule.choices.entries()){
-   const suffix=pair[1].replace(/的?(角色|情节)$/,"");
+   const suffix=pair[1].replace(/的?(女?角色|情节)$/,"");
    const o=el("option",pair[0]||pair[1]?pair[0]+"____"+suffix:"完全自定义");o.value=String(j);selector.append(o);
   }
   group.append(selector);randomBox.append(group);
-  updateChoice=()=>{const k=s.selector??0,pair=rule.choices[k];selector.value=String(k);before.textContent=pair[0];after.textContent=pair[1].replace(/的?(角色|情节)$/,"");const numeric=/^第$|^戏份第$|^在第$|^故事约$/.test(pair[0]);selectorValue.type=numeric?"number":"text";if(numeric){selectorValue.min="1";selectorValue.step="1"}selectorValue.placeholder=numeric?"数字":"词语";selectorValue.value=s.selectorValue};
+  updateChoice=()=>{const k=s.selector??0,pair=rule.choices[k];selector.value=String(k);before.textContent=pair[0];after.textContent=pair[1].replace(/的?(女?角色|情节)$/,"");const numeric=/^第$|^戏份第$|^在第$|^故事约$/.test(pair[0]);selectorValue.type=numeric?"number":"text";if(numeric){selectorValue.min="1";selectorValue.step="1"}selectorValue.placeholder=numeric?"数字":"词语";selectorValue.value=s.selectorValue};
   selector.onchange=()=>{s.selector=Number(selector.value);s.selectorValue="";updateChoice()};
   selectorValue.oninput=()=>{s.selector=Number(selector.value);s.selectorValue=selectorValue.value};
   updateChoice();
