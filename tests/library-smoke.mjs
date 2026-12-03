@@ -145,3 +145,39 @@ legacy.references[1].n=2;
 assert.equal(reference.validate(legacy).references[0].n,2);
 assert.equal(reference.validate(legacy).references[1].n,1);
 console.log("PASS: local guidance catalog, blank counts, locator configuration and legacy compatibility");
+
+function uiNode(tag="div",text=""){
+ return {tag,textContent:text,children:[],value:"",hidden:false,append(...nodes){this.children.push(...nodes)},setAttribute(k,v){this[k]=v}};
+}
+function flatten(node){return [node,...node.children.flatMap(flatten)]}
+const uiNodes=new Map(["slots","total","feedback","export","import","clear"].map(id=>[id,uiNode()]));
+const uiContext=vm.createContext({document:{createElement:uiNode},location:{pathname:"/"},confirm:()=>true});
+new vm.Script(fs.readFileSync(new URL("../studio/references.js",import.meta.url),"utf8")).runInContext(uiContext);
+uiContext.StudioReferenceConfig.mount({querySelector:s=>uiNodes.get(s.slice(1))||null});
+const uiSlots=uiNodes.get("slots").children;
+assert.equal(uiSlots.length,5);
+for(const item of uiSlots){
+ const all=flatten(item);
+ const labels=all.filter(e=>e.tag==="label").map(e=>e.textContent);
+ assert.deepEqual(labels.slice(0,3),["参考材料·文本","参考材料·TXT/Markdown","选择方式"]);
+ assert.ok(!all.some(e=>e.textContent==="内置参考规则（普通小说）"));
+ const mode=all.find(e=>e.tag==="label"&&e.textContent==="选择方式").children[0];
+ const sentences=all.filter(e=>e.className==="reference-sentence");
+ assert.equal(sentences.length,2);
+ assert.equal(sentences[0].hidden,true);
+ assert.equal(sentences[1].hidden,false);
+ mode.value="random";mode.onchange();
+ assert.equal(sentences[0].hidden,false);
+ assert.equal(sentences[1].hidden,true);
+ mode.value="specified";mode.onchange();
+ assert.equal(sentences[0].hidden,true);
+ assert.equal(sentences[1].hidden,false);
+}
+const firstSentence=flatten(uiSlots[0]).find(e=>e.className==="reference-sentence");
+const inlineMenu=flatten(firstSentence).find(e=>e.className==="ref-template-menu");
+const inlineVariable=flatten(firstSentence).find(e=>e.className==="ref-variable");
+assert.equal(inlineVariable.type,"number");
+inlineMenu.value="1";inlineMenu.onchange();
+assert.equal(inlineVariable.type,"text");
+assert.equal(inlineVariable.value,"");
+console.log("PASS: inline reference sentence layout and mode switches");
