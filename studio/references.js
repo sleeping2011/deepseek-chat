@@ -36,12 +36,12 @@ for(const [i,s] of state.entries()){
  const d=el("details"),summary=el("summary",s.name+"　"),info=el("small");summary.append(info);d.append(summary);
  const material=el("textarea");material.rows=6;material.placeholder="粘贴参考文本（最多10万字符）";
  let custom=null;
- if(i>=3){custom=el("textarea");custom.rows=2;labeled(d,i===3?"事件场景类型":"资源名称、类型及用途",custom);custom.oninput=()=>s.custom=custom.value}
+ if(i>=3){custom=el("textarea");custom.rows=2;custom.oninput=()=>s.custom=custom.value}
  labeled(d,"参考材料·文本",material);const counter=el("div");counter.className="count";d.append(counter);
  material.oninput=()=>{if(count(material.value)>LIMIT){material.value=s.material;note(s.name+"：超出字符上限，本次修改未保留。")}else{s.material=material.value}refresh()};
  const file=el("input");file.type="file";file.accept=".txt,.md,text/plain,text/markdown";labeled(d,"参考材料·TXT/Markdown",file);
  file.onchange=async()=>{try{const f=file.files[0];if(!f)return;if(f.size>2000000)throw Error("文件过大");const t=await f.text();if(count(t)>LIMIT)throw Error("超过十万字符，原材料未改变");if(s.material&&!confirm("替换当前参考材料？"))return;s.material=t;material.value=t;refresh();note("已载入 "+f.name)}catch(e){note(e.message)}finally{file.value=""}};
- const mode=el("select");for(const [v,t] of [["random","随机"],["specified","人为指定"]]){const o=el("option",t);o.value=v;mode.append(o)}labeled(d,"选择方式",mode);mode.value=s.mode;
+ const mode=el("select");for(const [v,t] of [["random","随机"],["specified","人为指定"]]){const o=el("option",t);o.value=v;mode.append(o)}labeled(d,"选择方式",mode);mode.value=s.mode;if(custom)labeled(d,i===3?"事件场景类型":"资源名称、类型及用途",custom);
  const randomBox=el("div"),specifiedBox=el("div");randomBox.className=specifiedBox.className="reference-sentence";
  d.append(randomBox,specifiedBox);
  const n=el("input");n.type="number";n.min="1";n.max="100";n.step="1";n.value=s.n??"";n.placeholder="数量";n.className="ref-number";n.setAttribute("aria-label","数量");
@@ -72,10 +72,10 @@ for(const [i,s] of state.entries()){
   selectorValue.oninput=()=>{s.selector=Number(selector.value);s.selectorValue=selectorValue.value};
   updateChoice();
  }else{
-  words(randomBox,i===3?"指定类型的":"指定类型的");
+  words(randomBox,"指定类型的");
  }
- words(randomBox,endings[i].replace(i<3?/^$/:/^的/,""));
- words(specifiedBox,i===1?"选取":"选取");specifiedBox.append(location);words(specifiedBox,endings[i]);
+ words(randomBox,i<3?endings[i]:endings[i].replace(/^的/,""));
+ words(specifiedBox,"选取");specifiedBox.append(location);words(specifiedBox,endings[i]);
  mode.onchange=()=>{s.mode=mode.value;if(s.mode==="random"&&selector&&s.selector===null)s.selector=0;updateChoice();refresh()};
  fields.push({summary:info,counter,randomBox,specifiedBox,location,material,n,mode,custom,selector,selectorValue,updateChoice});$("slots").append(d);
 }
