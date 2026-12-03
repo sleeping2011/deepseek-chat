@@ -14,9 +14,8 @@ function validate(value){
  });
  return {version:1,references:refs,instruction:value.instruction};
 }
-root.StudioReferenceConfig={LIMIT,TYPES,defaults,count,validate};
-if(typeof document==="undefined")return;
-const $=id=>document.getElementById(id), state=defaults();
+function mount(host){
+const $=id=>host.querySelector("#"+id), state=defaults();
 const fields=[];
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 function labeled(parent,text,input){const l=el("label",text);l.append(input);parent.append(l);return input}
@@ -37,10 +36,13 @@ for(const [i,s] of state.entries()){
  const locationBox=el("div"),location=el("textarea");location.rows=2;location.placeholder="人物名、事件、章节或文字位置";labeled(locationBox,"指定对象或位置",location);d.append(locationBox);location.oninput=()=>s.location=location.value;
  fields.push({summary:info,counter,locationBox,location,material,n,mode,custom});$("slots").append(d);
 }
-function current(){return validate({version:1,references:state,instruction:$("instruction").value})}
-function apply(config){config.references.forEach((x,i)=>{Object.assign(state[i],x);const f=fields[i];f.material.value=x.material;f.n.value=x.n;f.mode.value=x.mode;f.location.value=x.location;if(f.custom)f.custom.value=x.custom});$("instruction").value=config.instruction;refresh()}
+function current(){return validate({version:1,references:state,instruction:$("instruction")?.value||""})}
+function apply(config){config.references.forEach((x,i)=>{Object.assign(state[i],x);const f=fields[i];f.material.value=x.material;f.n.value=x.n;f.mode.value=x.mode;f.location.value=x.location;if(f.custom)f.custom.value=x.custom});if($("instruction"))$("instruction").value=config.instruction;refresh()}
 $("export").onclick=()=>{try{const url=URL.createObjectURL(new Blob([JSON.stringify(current(),null,2)],{type:"application/json"})),a=el("a");a.href=url;a.download="creative-studio-reference-config.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);note("配置已导出")}catch(e){note(e.message)}};
-$("import").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>8000000)throw Error("配置文件过大");const value=validate(JSON.parse(await f.text()));if(!confirm("导入配置将替换本页现有内容，是否继续？"))return;apply(value);note("配置已导入")}catch(err){note("导入失败："+err.message)}finally{e.target.value=""}};
+$("import").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>8000000)throw Error("配置文件过大");const value=validate(JSON.parse(await f.text()));if(!confirm("导入配置将替换本页现有内容，是否继续？"))return;apply(value);note(!$("instruction")&&value.instruction?"参考配置已导入；文件中的主指令未写入聊天框。":"配置已导入")}catch(err){note("导入失败："+err.message)}finally{e.target.value=""}};
 $("clear").onclick=()=>{if(confirm("清空本页全部配置？")){apply({version:1,references:defaults(),instruction:""});note("已清空")}};
 refresh();
+}
+root.StudioReferenceConfig={LIMIT,TYPES,defaults,count,validate,mount};
+if(typeof document!=="undefined"&&location.pathname==="/studio/references.html")mount(document);
 })(globalThis);
