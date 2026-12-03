@@ -11,7 +11,7 @@ if(typeof document==="undefined")return;
 if(!root.StudioReferenceConfig||document.getElementById("studio-reference-panel"))return;
 const panel=document.createElement("details");
 panel.id="studio-reference-panel";
-panel.innerHTML='<summary class="sr-heading">参考材料配置 <span>本地 · 尚未接入生成</span></summary><div class="sr-body"><p class="sr-note">配置仅保留在本页，不会加入聊天请求。主指令仍在原聊天框输入。</p><div id="slots"></div><p id="total"></p><div class="sr-actions"><button type="button" id="export">导出材料配置</button><button type="button" id="clear">清空配置</button></div><label>导入材料配置 JSON<input id="import" type="file" accept=".json,application/json"></label><p id="feedback" role="status"></p><p class="sr-note">规则状态：E1–E4 / U1–U4 尚未审核、未启用。</p></div>';
+panel.innerHTML='<summary class="sr-heading">参考材料配置 <span>本地 · 尚未接入生成</span></summary><div class="sr-body"><p class="sr-note">配置仅保留在本页，不会加入聊天请求。主指令仍在原聊天框输入。</p><div id="slots"></div><p id="total"></p><div class="sr-actions"><button type="button" id="export">导出材料配置</button><button type="button" id="clear">清空配置</button></div><label>导入材料配置 JSON<input id="import" type="file" accept=".json,application/json"></label><p id="feedback" role="status"></p><p class="sr-note">规则状态：普通小说 E1–E4 / U1–U4 已内置供查看，未接入生成。</p></div>';
 document.body.append(panel);
 root.StudioReferenceConfig.mount(panel);
 function findComposer(){return Array.from(document.querySelectorAll('textarea,[contenteditable="true"][role="textbox"]')).filter(e=>!panel.contains(e)&&e.getClientRects().length>0&&e.getBoundingClientRect().width>=200).map(e=>e.getBoundingClientRect()).filter(r=>r.top>=0&&r.bottom<=innerHeight+2).sort((a,b)=>b.bottom-a.bottom)[0]||null}
