@@ -26,7 +26,9 @@ RUN git clone https://github.com/deepseek-ai/chat-demo.git . \
 # origin would degrade title generation, server-side search, files and TTS.
 COPY studio /checks/studio
 COPY tests /checks/tests
-RUN node /checks/tests/library-smoke.mjs
+RUN node /checks/tests/library-smoke.mjs \
+ && node /checks/tests/chat-reference-smoke.mjs /app/src/services/chat/store.ts \
+ && node /checks/studio/patch-chat-store.mjs /app/src/services/chat/store.ts
 RUN pnpm install --frozen-lockfile \
  && pnpm build
 COPY studio/chat-link.js /tmp/chat-link.js
