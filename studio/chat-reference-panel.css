@@ -8,3 +8,6 @@
 .reference-main .ref-template .ref-template-menu,#studio-reference-panel .ref-template .ref-template-menu{display:inline-block;width:36px;min-width:36px;padding:4px 0;margin:0;color:transparent;cursor:pointer;border:0;border-left:1px solid #dce2eb;border-radius:0;appearance:auto}
 .reference-main .ref-template-menu option,#studio-reference-panel .ref-template-menu option{color:#26364b;background:#fff}
 .reference-main .reference-sentence[hidden],#studio-reference-panel .reference-sentence[hidden]{display:none!important}
+
+#studio-reference-panel .sr-send-toggle{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid #bdc8d7;border-radius:8px;background:#f8fafc}
+#studio-reference-panel .sr-send-toggle input{display:inline-block;width:auto;flex:0 0 auto;margin:0;accent-color:#254d86}
