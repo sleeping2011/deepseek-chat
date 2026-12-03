@@ -181,3 +181,25 @@ inlineMenu.value="1";inlineMenu.onchange();
 assert.equal(inlineVariable.type,"text");
 assert.equal(inlineVariable.value,"");
 console.log("PASS: inline reference sentence layout and mode switches");
+
+for(const i of [0,1]){
+ const all=flatten(uiSlots[i]);
+ const mode=all.find(e=>e.tag==="label"&&e.textContent==="选择方式").children[0];
+ const sentences=all.filter(e=>e.className==="reference-sentence");
+ assert.ok(sentences[1].children.at(-1).textContent.startsWith("的女角色"));
+ mode.value="random";mode.onchange();
+ const menu=flatten(sentences[0]).find(e=>e.className==="ref-template-menu");
+ const group=flatten(sentences[0]).find(e=>e.className==="ref-template");
+ for(const option of menu.children){
+  menu.value=option.value;menu.onchange();
+  assert.ok(!option.textContent.includes("的角色"));
+  assert.ok(!group.children[2].textContent.endsWith("女角色"));
+  assert.ok(sentences[0].children.at(-1).textContent.startsWith("的女角色"));
+ }
+}
+const sceneSentences=flatten(uiSlots[3]).filter(e=>e.className==="reference-sentence");
+for(const sentence of sceneSentences){
+ assert.equal(sentence.children.at(-1).textContent,"场景，作为正文相应段落的参考。");
+}
+assert.equal(checkedLocator.references[0].location,"第三个登场的角色");
+console.log("PASS: female character and scene wording, template suffixes and existing locator preservation");
