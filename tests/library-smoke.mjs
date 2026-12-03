@@ -108,3 +108,18 @@ assert.equal(reference.validate(config).references[1].location,'chapter 3');
 config.references[2].n=0;
 assert.throws(()=>reference.validate(config));
 console.log('PASS: reference config schema, five independent slots, Unicode limit and input validation');
+
+assert.equal(typeof reference.mount,'function');
+const panelContext=vm.createContext({});
+new vm.Script(fs.readFileSync(new URL('../studio/chat-reference-panel.js',import.meta.url),'utf8')).runInContext(panelContext);
+const layout=panelContext.StudioPanelLayout.position;
+const desktop=layout({width:680,left:200,top:480},1200,800);
+assert.equal(desktop.width,680);
+assert.equal(desktop.left,200);
+assert.equal(desktop.bottom,326);
+assert.ok(desktop.maxHeight<=480);
+const mobile=layout(null,360,700);
+assert.equal(mobile.width,336);
+assert.equal(mobile.left,12);
+assert.ok(mobile.maxHeight<=700);
+console.log('PASS: reusable reference component and chat panel geometry');
