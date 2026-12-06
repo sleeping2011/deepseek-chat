@@ -138,3 +138,58 @@ twoStage.cancel();release("partial");
 assert.equal(await blocked,false);
 assert.equal(twoStage.isBusy(),false);
 console.log("PASS: independent extraction, extracted-only synthesis, fail-stop, cancel, duplicate protection and draft validation");
+
+ // Archive writes must happen before the next extraction, and must survive
+ // reconstructing the archive after a page reload. Use real JSON storage semantics.
+const backing=new Map();
+const storage={get length(){return backing.size},key:i=>Array.from(backing.keys())[i]??null,getItem:key=>backing.get(key)??null,setItem:(key,value)=>backing.set(key,String(value))};
+const archive=api.createExtractionArchive(storage);
+const archiveEvents=[];
+const durable=api.createTwoStageBridge(()=>config,e=>{
+ archiveEvents.push(e);
+ if(e.type==="done"){
+  const saved=archive.read(e.task.id);
+  assert.equal(saved.results.at(-1).创作元素,e.text);
+  assert.equal(saved.results.at(-1).模块,e.module);
+ }
+},archive);
+let extractionCount=0,submissionCount=0,archiveMessage;
+assert.equal(await durable.run(original,async()=>{
+ extractionCount++;
+ const saved=archive.list()[0];
+ assert.equal(saved.results.length,extractionCount-1);
+ return extractionCount===1?"第一模块的完整素材":"";
+},message=>{submissionCount++;archiveMessage=message;return true}),true);
+assert.equal(submissionCount,1);
+const firstTask=archive.list()[0];
+assert.equal(firstTask.status,"submitted");
+assert.equal(firstTask.results.length,2);
+assert.equal(firstTask.results[1].创作元素,"");
+assert.ok(firstTask.results[0].参考用途.includes("人物设定"));
+assert.equal(firstTask.results[1].资源说明,"园艺");
+assert.ok(archiveMessage.includes("第一模块的完整素材"));
+assert.ok(archiveMessage.includes(firstTask.results[0].参考用途));
+assert.ok(archiveMessage.includes("园艺"));
+assert.ok(!archiveMessage.includes("更改后的材料"));
+assert.ok(!archiveMessage.includes("虚构场景"));
+assert.equal(JSON.parse(storage.getItem(Array.from(backing.keys())[0])).id,firstTask.id);
+const reopened=api.createExtractionArchive(storage);
+assert.equal(reopened.read(firstTask.id).results[0].创作元素,"第一模块的完整素材");
+let secondTaskId,attempt=0;
+assert.equal(await durable.run(original,async()=>{
+ attempt++;
+ if(attempt===2)throw Error("network failure");
+ return "已完成的部分素材";
+},()=>{throw Error("should not submit")}),false);
+secondTaskId=archiveEvents.filter(e=>e.type==="start").at(-1).task.id;
+assert.equal(reopened.read(secondTaskId).status,"failed");
+assert.equal(reopened.read(secondTaskId).results.length,1);
+assert.equal(reopened.read(secondTaskId).results[0].创作元素,"已完成的部分素材");
+assert.equal(reopened.read(firstTask.id).results[0].创作元素,"第一模块的完整素材");
+assert.equal(reopened.list().length,2);
+let writes=0,blockedSubmit=false;
+const broken=api.createExtractionArchive({...storage,getItem:storage.getItem,setItem(key,value){if(++writes>1)throw Error("quota");storage.setItem(key,value)}});
+const noSpace=api.createTwoStageBridge(()=>config,()=>{},broken);
+assert.equal(await noSpace.run(original,async()=>"cannot persist",()=>{blockedSubmit=true;return true}),false);
+assert.equal(blockedSubmit,false);
+console.log("PASS: immediate per-module durable snapshots, reload, purpose transfer, empty result handoff, failed-task preservation and storage failure handling");
