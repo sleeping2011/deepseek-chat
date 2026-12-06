@@ -88,104 +88,175 @@ function createExtractionArchive(storage){
   }
  };
 }
-const CHECKPOINT_SIZE=500;
+// IndexedDB keeps task metadata and module backups in separate records. Older
+// localStorage archives remain readable and are never deleted or migrated in place.
+function createBrowserExtractionArchive(root,legacy){
+ const open=new Promise(resolve=>{
+  let request;
+  try{request=root.indexedDB.open("creative-studio-extraction-v2",1)}catch{return resolve(null)}
+  request.onupgradeneeded=()=>{
+   const db=request.result;
+   db.createObjectStore("tasks",{keyPath:"id"});
+   db.createObjectStore("modules",{keyPath:["taskId","name"]}).createIndex("taskId","taskId");
+  };
+  request.onerror=request.onblocked=()=>resolve(null);
+  request.onsuccess=()=>resolve(request.result);
+ });
+ const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+ const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error("本地数据库事务失败"))});
+ const attach=(task,rows)=>({...task,results:rows.map(row=>row.result)});
+ return {
+  async save(task){
+   const db=await open;if(!db)return legacy.save(task);
+   const tx=db.transaction(["tasks","modules"],"readwrite"),finished=done(tx);
+   const {results,...meta}=copySnapshot(task);
+   tx.objectStore("tasks").put(meta);
+   for(const result of results)tx.objectStore("modules").put({taskId:task.id,name:result.模块,result});
+   await finished;return copySnapshot(task);
+  },
+  async read(id){
+   const db=await open;if(!db)return legacy.read(id);
+   const tx=db.transaction(["tasks","modules"],"readonly");
+   const [task,rows]=await Promise.all([req(tx.objectStore("tasks").get(id)),req(tx.objectStore("modules").index("taskId").getAll(id))]);
+   if(!task)return legacy.read(id);
+   return attach(task,rows);
+  },
+  async list(){
+   const db=await open;if(!db)return legacy.list();
+   const tx=db.transaction(["tasks","modules"],"readonly");
+   const [tasks,rows]=await Promise.all([req(tx.objectStore("tasks").getAll()),req(tx.objectStore("modules").getAll())]);
+   const byId=new Map();
+   try{for(const task of legacy.list())byId.set(task.id,task)}catch{}
+   for(const task of tasks)byId.set(task.id,attach(task,rows.filter(row=>row.taskId===task.id)));
+   return Array.from(byId.values()).sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id));
+  }
+ };
+}
+const CHECKPOINT_SIZE=300;
 function composeExtractedMessage(text,results){
- return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(results.filter(x=>x.status!=="refused"&&x.status!=="cancelled").map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，结合可用创作元素完成创作任务。未提取到内容的模块无需强行使用；素材不完整时仅参考已有内容。";
+ const usable=results.filter(x=>x.status!=="refused"&&x.创作元素.trim());
+ if(!usable.length)return text;
+ return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(usable.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，结合可用创作元素完成创作任务。未提取到内容的模块无需强行使用；素材不完整时仅参考已有内容。";
 }
 function createTwoStageBridge(getConfig,notify,archive){
  let running=null,sequence=0;
  const memory=new Map();
  const store=archive||{save(task){const saved=copySnapshot(task);memory.set(task.id,saved);return copySnapshot(saved)},read(id){return copySnapshot(memory.get(id))}};
  const announce=event=>{try{notify(event)}catch(error){console.error("Creative Studio UI update failed",error)}};
+ const newId=()=>root.crypto?.randomUUID?.()||Date.now().toString(36)+"-"+(++sequence)+"-"+Math.random().toString(36).slice(2);
+ function session(controller){
+  let task=null,persisted=null,warning="";
+  const snapshot=()=>copySnapshot(task);
+  function event(type,extra={}){announce({type,task:snapshot(),persisted:copySnapshot(persisted),warning,...extra})}
+  async function persist(next){
+   task=copySnapshot(next);
+   try{persisted=await store.save(task);warning="";return true}
+   catch(error){warning="创作元素备份失败："+String(error?.message||error);return false}
+  }
+  const upsert=result=>persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),result]});
+  async function submit(text,commit){
+   await persist({...task,status:"ready"});
+   let results=persisted?.results||[];
+   try{results=(await store.read(task.id)).results}catch(error){warning=warning||"读取备份失败："+String(error?.message||error)}
+   controller.signal.throwIfAborted();
+   event("ready");
+   let terminal=null,submitted=false;
+   const settle=async status=>{
+    // This session's task ID is unique even when reusing an older batch.
+    await persist({...task,status:"creation-"+status,creationFinishedAt:Date.now()});
+    event("settled",{creationStatus:status});
+   };
+   const onSettled=status=>{
+    if(terminal!==null)return;
+    terminal=status;
+    if(submitted)void settle(status);
+   };
+   if(!commit(composeExtractedMessage(text,results),onSettled))throw Error("素材已保留，但第二阶段未提交。请检查会话或鉴权状态。");
+   await persist({...task,status:"submitted",creationSubmittedAt:Date.now()});
+   event("submitted");submitted=true;
+   if(terminal!==null)await settle(terminal);
+  }
+  return {event,persist,upsert,submit,snapshot,get task(){return task}};
+ }
  return {
   isBusy:()=>running!==null,
   cancel:()=>running?.abort(),
   async run(text,extract,commit){
    if(running)return false;
-   const controller=new AbortController();
-   running=controller;
-   let task=null,warning="",active=null;
-   // Memory remains authoritative if storage is unavailable; report rather than
-   // letting a storage error prevent the next independent task.
-   function persist(next){
-    task=copySnapshot(next);
-    try{store.save(task);warning="";return true}
-    catch(error){warning=String(error?.message||error);return false}
-   }
-   function snapshot(){return copySnapshot(task)}
-   function upsert(result){
-    return persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),result]})
-   }
+   const controller=new AbortController();running=controller;
+   const s=session(controller);
+   let active=null;
    try{
     if(!text.trim())throw Error("请先在聊天框输入主指令。");
     const items=buildReferenceItems(getConfig());
     if(!items.length)throw Error("请先添加参考材料。");
-    const id=root.crypto?.randomUUID?.()||Date.now().toString(36)+"-"+(++sequence)+"-"+Math.random().toString(36).slice(2);
-    persist({version:1,id,createdAt:Date.now(),status:"extracting",modules:items.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{})})),results:[]});
-    announce({type:"start",modules:items.map(x=>x.模块),task:snapshot(),warning});
+    await s.persist({version:1,id:newId(),createdAt:Date.now(),status:"extracting",mainInstruction:text,modules:items.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{})})),results:[]});
+    s.event("start",{modules:items.map(x=>x.模块)});
     for(const item of items){
      controller.signal.throwIfAborted();
      const name=active=item.模块;
      const meta={模块:name,参考用途:item.参考用途,...(item.资源说明?{资源说明:item.资源说明}:{})};
      let output="",checkpoint=0,status="complete",errorMessage="",receivedCharacters=0;
-     announce({type:"module",module:name});
-     const saveProgress=()=>{
+     s.event("module",{module:name});
+     const saveProgress=async()=>{
       const chars=Array.from(output);
       while(chars.length-checkpoint>=CHECKPOINT_SIZE){
        checkpoint+=CHECKPOINT_SIZE;
-       const saved=upsert({...meta,创作元素:chars.slice(0,checkpoint).join(""),status:"streaming",updatedAt:Date.now()});
-       announce({type:"checkpoint",module:name,characters:checkpoint,saved,warning,task:snapshot(),backup:saved?copySnapshot(task.results.find(r=>r.模块===name)):null});
+       const backup={...meta,创作元素:chars.slice(0,checkpoint).join(""),status:"streaming",updatedAt:Date.now()};
+       const saved=await s.upsert(backup);
+       s.event("checkpoint",{module:name,characters:checkpoint,saved,backup:saved?copySnapshot(backup):null});
       }
      };
      try{
-      const result=await extract(composeExtractionPrompt(item),controller.signal,part=>{
+      const result=await extract(composeExtractionPrompt(item),controller.signal,async part=>{
        if(controller.signal.aborted||typeof part!=="string")return;
-       output+=part;
-       receivedCharacters=Array.from(output).length;
-       saveProgress();
-       announce({type:"delta",module:name,text:part});
+       output+=part;receivedCharacters=Array.from(output).length;
+       await saveProgress();
+       s.event("delta",{module:name,text:part});
       });
       if(typeof result==="string"){if(result.startsWith(output)||!output)output=result}
       else if(result&&typeof result.text==="string"){
        status=result.status||"complete";
        if(result.text.startsWith(output)||!output)output=result.text;
-      }
-      else throw Error("提取接口返回格式异常");
-      if(status==="refused"){output=""}
+      }else throw Error("提取接口返回格式异常");
       if(controller.signal.aborted)status="cancelled";
      }catch(error){
       status=controller.signal.aborted?"cancelled":"interrupted";
       errorMessage=String(error?.message||error);
      }
-     // An explicit refusal is not a usable result; replace any provisional checkpoint.
-     // Other transport failures retain visible partial output.
-     if(status==="refused")output="";
+     // Preserve already received text even when the API explicitly refuses.
+     // Refusal is a transport status, not permission to erase an archive.
      if(status==="complete"&&!output.trim())status="empty";
-     if(status!=="refused")saveProgress();
-     const saved=upsert({...meta,创作元素:output,status,receivedCharacters:Math.max(receivedCharacters,Array.from(output).length),completedAt:Date.now(),...(errorMessage?{error:errorMessage}:{})});
-     announce({type:"done",module:name,text:output,status,saved,warning,task:snapshot()});
-     active=null;
-     controller.signal.throwIfAborted();
+     await saveProgress();
+     const saved=await s.upsert({...meta,创作元素:output,status,receivedCharacters:Math.max(receivedCharacters,Array.from(output).length),completedAt:Date.now(),...(errorMessage?{error:errorMessage}:{})});
+     s.event("done",{module:name,text:output,status,saved});
+     active=null;controller.signal.throwIfAborted();
     }
-    persist({...task,status:"ready"});
-    let results=task.results;
-    if(!warning){
-     try{results=store.read(task.id).results}catch(error){warning=String(error?.message||error)}
-    }
-    announce({type:"ready",task:snapshot(),warning});
-    if(!commit(composeExtractedMessage(text,results)))throw Error("素材提取已结束，但第二阶段未提交。请检查会话或鉴权状态。");
-    persist({...task,status:"submitted"});
-    announce({type:"submitted",task:snapshot(),warning});
-    return true;
+    await s.submit(text,commit);return true;
    }catch(error){
     const cancelled=controller.signal.aborted;
-    if(task)persist({...task,status:cancelled?"cancelled":"failed"});
-    announce({type:cancelled?"cancelled":"failed",module:active,task:task?snapshot():null,message:cancelled?"任务已取消，已备份内容仍保留。":String(error?.message||error),warning});
+    if(s.task)await s.persist({...s.task,status:cancelled?"cancelled":"failed"});
+    s.event(cancelled?"cancelled":"failed",{module:active,message:cancelled?"任务已取消，已备份内容仍保留。":String(error?.message||error)});
     return false;
-   }finally{
-    running=null;
-    announce({type:"idle"});
-   }
+   }finally{running=null;announce({type:"idle"})}
+  },
+  async retry(id,text,commit){
+   if(running)return false;
+   const controller=new AbortController();running=controller;
+   const s=session(controller);
+   try{
+    if(!text.trim())throw Error("请在聊天框输入新的创作主指令。");
+    const old=await store.read(id);
+    // New task ID keeps the source archive immutable; no extraction call.
+    await s.persist({version:1,id:newId(),sourceTaskId:id,createdAt:Date.now(),status:"ready",mainInstruction:text,modules:old.modules,results:old.results.map(r=>r.status==="streaming"?{...r,status:"interrupted"}:r)});
+    s.event("retry-start");
+    // Reuse the already durable source if the new metadata cannot be written.
+    if(!s.task)throw Error("无法读取素材");
+    await s.submit(text,commit);return true;
+   }catch(error){
+    if(s.task)await s.persist({...s.task,status:"failed"});
+    s.event("failed",{message:String(error?.message||error)});return false;
+   }finally{running=null;announce({type:"idle"})}
   }
  };
 }
@@ -261,6 +332,6 @@ $("clear").onclick=()=>{if(confirm("清空本页全部配置？")){apply({versio
 refresh();
 return {getConfig:current};
 }
-root.StudioReferenceConfig={LIMIT,TYPES,RULES,defaults,count,validate,mount,buildReferenceItems,composeChatMessage,createChatBridge,composeExtractionPrompt,composeExtractedMessage,createTwoStageBridge,createExtractionArchive};
+root.StudioReferenceConfig={LIMIT,TYPES,RULES,defaults,count,validate,mount,buildReferenceItems,composeChatMessage,createChatBridge,composeExtractionPrompt,composeExtractedMessage,createTwoStageBridge,createExtractionArchive,createBrowserExtractionArchive};
 if(typeof document!=="undefined"&&location.pathname==="/studio/references.html")mount(document);
 })(globalThis);
