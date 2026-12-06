@@ -44,7 +44,7 @@ assert.ok(composed.includes("测试角色"));
 assert.ok(!composed.includes("更改后的材料"));
 const source=fs.readFileSync(process.argv[2],"utf8");
 const patched=patchChatStore(source);
-assert.ok(patched.includes("content: studioPrepared ?? studio?.consume(text) ?? text"));
+assert.ok(patched.includes("content: studioPrepared?.content ?? studio?.consume(text) ?? text"));
 assert.ok(patched.includes("void studio.run(text"));
 assert.ok(patched.includes("reply.thinking = true"));
 assert.ok(patched.includes("reply.model = 'deepseek-v4-pro'"));
@@ -121,8 +121,8 @@ assert.equal(notices.filter(x=>x.type==="done").length,2);
 assert.equal(notices.at(-1).type,"idle");
 assert.equal(twoStage.isBusy(),false);
 let failedCommit=false;
-assert.equal(await twoStage.run(original,async()=>{throw Error("mock failure")},()=>{failedCommit=true;return true}),false);
-assert.equal(failedCommit,false);
+assert.equal(await twoStage.run(original,async()=>{throw Error("mock failure")},()=>{failedCommit=true;return true}),true);
+assert.equal(failedCommit,true);
 let cancelCommit=false;
 assert.equal(await twoStage.run(original,async()=>{twoStage.cancel();return "partial"},()=>{cancelCommit=true;return true}),false);
 assert.equal(cancelCommit,false);
@@ -137,7 +137,7 @@ assert.equal(await twoStage.run(original,async()=>"duplicate",()=>true),false);
 twoStage.cancel();release("partial");
 assert.equal(await blocked,false);
 assert.equal(twoStage.isBusy(),false);
-console.log("PASS: independent extraction, extracted-only synthesis, fail-stop, cancel, duplicate protection and draft validation");
+console.log("PASS: independent extraction, extracted-only synthesis, settled errors, cancel, duplicate protection and draft validation");
 
  // Archive writes must happen before the next extraction, and must survive
  // reconstructing the archive after a page reload. Use real JSON storage semantics.
@@ -180,16 +180,65 @@ assert.equal(await durable.run(original,async()=>{
  attempt++;
  if(attempt===2)throw Error("network failure");
  return "已完成的部分素材";
-},()=>{throw Error("should not submit")}),false);
+},()=>{submissionCount++;return true}),true);
 secondTaskId=archiveEvents.filter(e=>e.type==="start").at(-1).task.id;
-assert.equal(reopened.read(secondTaskId).status,"failed");
-assert.equal(reopened.read(secondTaskId).results.length,1);
+assert.equal(reopened.read(secondTaskId).status,"submitted");
+assert.equal(reopened.read(secondTaskId).results.length,2);
+assert.equal(reopened.read(secondTaskId).results[1].status,"interrupted");
 assert.equal(reopened.read(secondTaskId).results[0].创作元素,"已完成的部分素材");
 assert.equal(reopened.read(firstTask.id).results[0].创作元素,"第一模块的完整素材");
 assert.equal(reopened.list().length,2);
 let writes=0,blockedSubmit=false;
 const broken=api.createExtractionArchive({...storage,getItem:storage.getItem,setItem(key,value){if(++writes>1)throw Error("quota");storage.setItem(key,value)}});
 const noSpace=api.createTwoStageBridge(()=>config,()=>{},broken);
-assert.equal(await noSpace.run(original,async()=>"cannot persist",()=>{blockedSubmit=true;return true}),false);
-assert.equal(blockedSubmit,false);
-console.log("PASS: immediate per-module durable snapshots, reload, purpose transfer, empty result handoff, failed-task preservation and storage failure handling");
+assert.equal(await noSpace.run(original,async()=>"cannot persist",()=>{blockedSubmit=true;return true}),true);
+assert.equal(blockedSubmit,true);
+console.log("PASS: immediate per-module durable snapshots, reload, purpose transfer, empty result handoff, independent task settlement and storage fallback");
+
+const checkpoints=[],states=[];
+let phaseTwo,checkpointTask,attempted=0;
+const checkpointBridge=api.createTwoStageBridge(()=>config,e=>{
+ if(e.type==="checkpoint"){
+  checkpoints.push(e.characters);
+  const saved=archive.read(e.task.id);
+  assert.equal(Array.from(saved.results.at(-1).创作元素).length,e.characters);
+  assert.equal(saved.results.at(-1).status,"streaming");
+ }
+ if(e.type==="start")checkpointTask=e.task.id;
+ if(e.type==="done")states.push(e.status);
+},archive);
+assert.equal(await checkpointBridge.run(original,async(prompt,signal,emit)=>{
+ attempted++;
+ if(attempted===1){
+  emit("甲".repeat(499));assert.equal(checkpoints.length,0);
+  emit("🌱");assert.equal(checkpoints[0],500);
+  emit("乙".repeat(750));assert.equal(checkpoints[1],1000);
+  assert.equal(Array.from(archive.read(checkpointTask).results[0].创作元素).length,1000);
+  throw Error("simulated interrupted stream");
+ }
+ emit("丙".repeat(550));return {text:"丙".repeat(550),status:"truncated"};
+},message=>{phaseTwo=message;return true}),true);
+assert.equal(attempted,2);
+assert.deepEqual(checkpoints,[500,1000,500]);
+assert.deepEqual(states,["interrupted","truncated"]);
+const recovered=archive.read(checkpointTask);
+assert.equal(Array.from(recovered.results[0].创作元素).length,1250);
+assert.equal(recovered.results[1].创作元素.length,550);
+assert.ok(phaseTwo.includes("乙".repeat(750)));
+assert.ok(phaseTwo.includes("丙".repeat(550)));
+let refusedTask,refusedMessage,refusedCalls=0;
+const refusals=api.createTwoStageBridge(()=>config,e=>{if(e.type==="start")refusedTask=e.task.id},archive);
+assert.equal(await refusals.run(original,async(prompt,signal,emit)=>{
+ if(++refusedCalls===1){emit("provisional".repeat(60));return {text:"",status:"refused"}}
+ return "";
+},message=>{refusedMessage=message;return true}),true);
+assert.equal(archive.read(refusedTask).results[0].创作元素,"");
+assert.equal(archive.read(refusedTask).results[0].status,"refused");
+assert.ok(!refusedMessage.includes("provisional"));
+assert.ok(!refusedMessage.includes("人物底色"));
+assert.equal(refusedCalls,2);
+assert.ok(patched.includes("event.delta.stop_reason === 'max_tokens'"));
+assert.ok(patched.includes("event.delta.stop_reason === 'refusal'"));
+assert.ok(patched.includes("draft: prepared, history: originalHistory"));
+assert.ok(patched.includes("studioPrepared?.draft ?? prepareDraftMessage"));
+console.log("PASS: Unicode 500-character checkpoints, interrupted tails, truncation, refusal exclusion and frozen task handoff");
