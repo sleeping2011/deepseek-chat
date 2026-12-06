@@ -88,15 +88,15 @@ function createExtractionArchive(storage){
   }
  };
 }
+const CHECKPOINT_SIZE=500;
 function composeExtractedMessage(text,results){
- return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(results.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，结合以上创作元素完成创作任务。未提取到内容的模块无需强行使用。";
+ return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(results.filter(x=>x.status!=="refused"&&x.status!=="cancelled").map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，结合可用创作元素完成创作任务。未提取到内容的模块无需强行使用；素材不完整时仅参考已有内容。";
 }
 function createTwoStageBridge(getConfig,notify,archive){
  let running=null,sequence=0;
- // Explicit storage dependency in the browser; in-memory fallback only for callers
- // that do not request durable storage (e.g. isolated tests).
  const memory=new Map();
  const store=archive||{save(task){const saved=copySnapshot(task);memory.set(task.id,saved);return copySnapshot(saved)},read(id){return copySnapshot(memory.get(id))}};
+ const announce=event=>{try{notify(event)}catch(error){console.error("Creative Studio UI update failed",error)}};
  return {
   isBusy:()=>running!==null,
   cancel:()=>running?.abort(),
@@ -104,51 +104,83 @@ function createTwoStageBridge(getConfig,notify,archive){
    if(running)return false;
    const controller=new AbortController();
    running=controller;
-   let active=null,task=null;
-   function persist(next){task=store.save(next);return task}
+   let task=null,warning="",active=null;
+   // Memory remains authoritative if storage is unavailable; report rather than
+   // letting a storage error prevent the next independent task.
+   function persist(next){
+    task=copySnapshot(next);
+    try{store.save(task);warning="";return true}
+    catch(error){warning=String(error?.message||error);return false}
+   }
+   function snapshot(){return copySnapshot(task)}
+   function upsert(result){
+    return persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),result]})
+   }
    try{
     if(!text.trim())throw Error("请先在聊天框输入主指令。");
     const items=buildReferenceItems(getConfig());
     if(!items.length)throw Error("请先添加参考材料。");
     const id=root.crypto?.randomUUID?.()||Date.now().toString(36)+"-"+(++sequence)+"-"+Math.random().toString(36).slice(2);
     persist({version:1,id,createdAt:Date.now(),status:"extracting",modules:items.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{})})),results:[]});
-    notify({type:"start",modules:items.map(x=>x.模块),task:copySnapshot(task)});
+    announce({type:"start",modules:items.map(x=>x.模块),task:snapshot(),warning});
     for(const item of items){
      controller.signal.throwIfAborted();
-     active=item.模块;
-     const name=active;
-     notify({type:"module",module:name});
-     const output=await extract(composeExtractionPrompt(item),controller.signal,part=>{
-      if(!controller.signal.aborted)notify({type:"delta",module:name,text:part});
-     });
-     controller.signal.throwIfAborted();
-     if(typeof output!=="string")throw Error("提取接口返回格式异常："+name);
-     const result={模块:name,参考用途:item.参考用途,...(item.资源说明?{资源说明:item.资源说明}:{}),创作元素:output,completedAt:Date.now()};
-     // Commit the module before rendering it as saved or starting the next module.
-     persist({...task,results:[...task.results,result]});
-     notify({type:"done",module:name,text:output,task:copySnapshot(task)});
+     const name=active=item.模块;
+     const meta={模块:name,参考用途:item.参考用途,...(item.资源说明?{资源说明:item.资源说明}:{})};
+     let output="",checkpoint=0,status="complete",errorMessage="";
+     announce({type:"module",module:name});
+     const saveProgress=()=>{
+      const chars=Array.from(output);
+      while(chars.length-checkpoint>=CHECKPOINT_SIZE){
+       checkpoint+=CHECKPOINT_SIZE;
+       const saved=upsert({...meta,创作元素:chars.slice(0,checkpoint).join(""),status:"streaming",updatedAt:Date.now()});
+       announce({type:"checkpoint",module:name,characters:checkpoint,saved,warning,task:snapshot()});
+      }
+     };
+     try{
+      const result=await extract(composeExtractionPrompt(item),controller.signal,part=>{
+       if(controller.signal.aborted||typeof part!=="string")return;
+       output+=part;
+       saveProgress();
+       announce({type:"delta",module:name,text:part});
+      });
+      if(typeof result==="string"){output=result}
+      else if(result&&typeof result.text==="string"){output=result.text;status=result.status||"complete"}
+      else throw Error("提取接口返回格式异常");
+      if(status==="refused"){output=""}
+      if(controller.signal.aborted)status="cancelled";
+     }catch(error){
+      status=controller.signal.aborted?"cancelled":"interrupted";
+      errorMessage=String(error?.message||error);
+     }
+     // An explicit refusal is not a usable result; replace any provisional checkpoint.
+     // Other transport failures retain visible partial output.
+     if(status==="refused")output="";
+     if(status==="complete"&&!output.trim())status="empty";
+     if(status!=="refused")saveProgress();
+     const saved=upsert({...meta,创作元素:output,status,completedAt:Date.now(),...(errorMessage?{error:errorMessage}:{})});
+     announce({type:"done",module:name,text:output,status,saved,warning,task:snapshot()});
      active=null;
+     controller.signal.throwIfAborted();
     }
-    controller.signal.throwIfAborted();
     persist({...task,status:"ready"});
-    // Phase two reads exactly the persisted snapshot, never the live configuration.
-    const saved=store.read(task.id);
-    if(saved.results.length!==saved.modules.length)throw Error("本次提取备份不完整，未发送创作请求。");
-    notify({type:"ready",task:copySnapshot(saved)});
-    if(!commit(composeExtractedMessage(text,saved.results)))throw Error("会话、主指令、附件或设置已改变，未发送创作请求。请确认后重新发送。");
-    // Submission has already happened; a later storage error must not imply it failed.
-    let warning="";
-    try{persist({...saved,status:"submitted"})}catch(error){warning=String(error?.message||error)}
-    notify({type:"submitted",task:copySnapshot(task),warning});
+    let results=task.results;
+    if(!warning){
+     try{results=store.read(task.id).results}catch(error){warning=String(error?.message||error)}
+    }
+    announce({type:"ready",task:snapshot(),warning});
+    if(!commit(composeExtractedMessage(text,results)))throw Error("素材提取已结束，但第二阶段未提交。请检查会话或鉴权状态。");
+    persist({...task,status:"submitted"});
+    announce({type:"submitted",task:snapshot(),warning});
     return true;
    }catch(error){
     const cancelled=controller.signal.aborted;
-    if(task){try{persist({...task,status:cancelled?"cancelled":"failed"})}catch{}}
-    notify({type:cancelled?"cancelled":"failed",module:active,task:task?copySnapshot(task):null,message:cancelled?"提取已取消，已完成的模块备份仍保留。":String(error?.message||error)});
+    if(task)persist({...task,status:cancelled?"cancelled":"failed"});
+    announce({type:cancelled?"cancelled":"failed",module:active,task:task?snapshot():null,message:cancelled?"任务已取消，已备份内容仍保留。":String(error?.message||error),warning});
     return false;
    }finally{
     running=null;
-    notify({type:"idle"});
+    announce({type:"idle"});
    }
   }
  };
