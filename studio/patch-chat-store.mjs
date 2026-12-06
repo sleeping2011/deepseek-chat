@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import {fileURLToPath} from "node:url";
 
-// Patch only the pinned upstream sender. Fail closed if upstream changes.
+// Patch only the pinned upstream sender; fail closed if upstream changes.
 export function patchChatStore(source){
  const start="export const sendMessage = (targetSessionId: string | null) => {";
  const end="/** 重新生成当前路径上的回答";
@@ -9,16 +9,65 @@ export function patchChatStore(source){
  const a=source.indexOf(start),b=source.indexOf(end,a);
  if(b<a)throw Error("Unexpected upstream sender boundary");
  let send=source.slice(a,b);
- const anchor="  const history = getVisibleMessages(current)\n  const question: UserMessage = {";
- if(send.split(anchor).length!==2||send.split("    content: text,").length!==2)throw Error("Unexpected upstream question construction");
- send=send.replace(anchor,`  const history = getVisibleMessages(current)
-  // The opt-in bridge snapshots local references into the normal user message.
+ const replace=(from,to)=>{if(send.split(from).length!==2)throw Error("Unexpected upstream anchor: "+from);send=send.replace(from,to)};
+ replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: string): boolean => {");
+ replace("  const { text, files } = prepared",`  const { text, files } = prepared
   const studio = (globalThis as typeof globalThis & {
-    StudioChatReferences?: { consume: (text: string) => string }
-  }).StudioChatReferences
-  const content = studio?.consume(text) ?? text
-  const question: UserMessage = {`);
- send=send.replace("    content: text,","    content,");
+    StudioChatReferences?: {
+      consume: (text: string) => string
+      shouldExtract?: () => boolean
+      isBusy?: () => boolean
+      run?: (
+        text: string,
+        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<string>,
+        commit: (content: string) => boolean
+      ) => Promise<boolean>
+    }
+  }).StudioChatReferences`);
+ replace("  if (sessionId === null) {",`  if (studioPrepared === undefined && studio?.isBusy?.()) return false
+  if (studioPrepared === undefined && studio?.shouldExtract?.() && studio.run) {
+    const apiKey = useSettings.getState().apiKey
+    if (!apiKey || get().activeId !== targetSessionId) return false
+    void studio.run(text, async (prompt, signal, onText) => {
+      let output = ''
+      let completed = false
+      for await (const event of streamMessage(apiKey, {
+        model: 'deepseek-v4-pro',
+        system: SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: prompt }],
+        thinking: { type: 'enabled' },
+        safety_check: SAFETY_CHECK,
+        tools: [],
+      }, signal)) {
+        if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+          output += event.content_block.text
+          onText(event.content_block.text)
+        } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          output += event.delta.text
+          onText(event.delta.text)
+        } else if (event.type === 'message_delta') {
+          if (event.delta.stop_reason !== 'end_turn') throw Error('素材提取未正常结束：' + event.delta.stop_reason)
+          completed = true
+        }
+      }
+      if (!completed) throw Error('素材提取未完整结束')
+      return output
+    }, (content) => {
+      const latest = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
+      if (!latest || latest.text !== text || get().activeId !== targetSessionId ||
+          get().importingHistory || useSettings.getState().apiKey !== apiKey ||
+          JSON.stringify(latest.files.map(f => [f.id, f.serverId])) !== JSON.stringify(files.map(f => [f.id, f.serverId]))) return false
+      return sendMessage(targetSessionId, content)
+    })
+    return false
+  }
+  if (sessionId === null) {`);
+ replace("    content: text,","    content: studioPrepared ?? studio?.consume(text) ?? text,");
+ replace("  const reply = createReply()",`  const reply = createReply()
+  if (studioPrepared !== undefined) {
+    reply.model = 'deepseek-v4-pro'
+    reply.thinking = true
+  }`);
  return source.slice(0,a)+send+source.slice(b);
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
