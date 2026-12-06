@@ -28,6 +28,12 @@ export function patchChatStore(source){
   if (studioPrepared === undefined && studio?.shouldExtract?.() && studio.run) {
     const apiKey = useSettings.getState().apiKey
     if (!apiKey || get().activeId !== targetSessionId) return false
+    const originalSession = targetSessionId === null ? undefined : getSession(targetSessionId)
+    const originalPath = originalSession ? getVisibleMessages(originalSession).map(m => m.id).join(',') : ''
+    let contextChanged = false
+    const unsubscribe = useChatStore.subscribe(state => {
+      if (state.activeId !== targetSessionId || state.importingHistory) contextChanged = true
+    })
     void studio.run(text, async (prompt, signal, onText) => {
       let output = ''
       let completed = false
@@ -54,11 +60,13 @@ export function patchChatStore(source){
       return output
     }, (content) => {
       const latest = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
-      if (!latest || latest.text !== text || get().activeId !== targetSessionId ||
+      const currentSession = targetSessionId === null ? undefined : getSession(targetSessionId)
+      const currentPath = currentSession ? getVisibleMessages(currentSession).map(m => m.id).join(',') : ''
+      if (contextChanged || originalPath !== currentPath || !latest || latest.text !== text || get().activeId !== targetSessionId ||
           get().importingHistory || useSettings.getState().apiKey !== apiKey ||
           JSON.stringify(latest.files.map(f => [f.id, f.serverId])) !== JSON.stringify(files.map(f => [f.id, f.serverId]))) return false
       return sendMessage(targetSessionId, content)
-    })
+    }).finally(unsubscribe)
     return false
   }
   if (sessionId === null) {`);
