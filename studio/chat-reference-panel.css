@@ -28,3 +28,10 @@
 #studio-extraction-results #sr-archive-select{display:block;width:100%;box-sizing:border-box;padding:6px;margin-top:4px;border:1px solid #bdc8d7;border-radius:6px;background:#fff;color:#26364b;font:inherit}
 #studio-extraction-results .sr-purpose{font-size:12px;line-height:1.5;color:#64748b;margin:6px 0;overflow-wrap:anywhere}
 #studio-extraction-results .sr-purpose:empty{display:none}
+
+#studio-extraction-results .sr-backup-box{margin-top:9px;padding:8px;border:1px solid #b8c9de;border-radius:6px;background:#fff}
+#studio-extraction-results .sr-backup-box h4{font-size:12px;margin:0 0 3px;color:#254d86}
+#studio-extraction-results .sr-backup-box pre{min-height:2em;max-height:40vh}
+#studio-extraction-results .sr-live-box{margin-top:8px;padding:6px;border:1px dashed #c8d2df;border-radius:6px;background:#f8fafc}
+#studio-extraction-results .sr-live-box summary{font-size:12px;color:#64748b;cursor:pointer}
+#studio-extraction-results .sr-live-box[hidden]{display:none!important}
