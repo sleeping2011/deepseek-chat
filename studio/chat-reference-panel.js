@@ -94,7 +94,7 @@ function renderTask(task,restored=false,persisted=null){
  if(restored)resultStatus.textContent="已恢复本地批次 · "+task.results.filter(r=>r.status!=="streaming").length+"/"+task.modules.length+" 模块结束"+(task.status.startsWith("creation-")?"；"+(creationStatus[task.status.slice(9)]||task.status):task.status==="submitted"?"；正文曾提交，未确认最终状态":"；不会自动重新发送");
  updateReuse();
 }
-archiveSelect.onchange=async()=>{if(!busy&&archiveSelect.value){disarmRetry();const id=archiveSelect.value;try{const task=await archive.read(id);if(!busy&&archiveSelect.value===id)renderTask(task,true)}catch(error){resultStatus.textContent=String(error?.message||error)}}};
+archiveSelect.onchange=async()=>{if(!busy&&archiveSelect.value){disarmRetry();++archiveRevision;const id=archiveSelect.value;try{const task=await archive.read(id);if(!busy&&archiveSelect.value===id)renderTask(task,true)}catch(error){resultStatus.textContent=String(error?.message||error)}}};
 for(const [id,name] of root.StudioReferenceConfig.TYPES){
  const box=document.createElement("section"),title=document.createElement("h3"),state=document.createElement("small"),purpose=document.createElement("p"),output=document.createElement("pre");purpose.className="sr-purpose";
  const backupBox=document.createElement("div"),backupTitle=document.createElement("h4"),backupState=document.createElement("small");
@@ -132,7 +132,7 @@ const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getC
  }else if(event.type==="submitted"){
   include.checked=false;disarmRetry();renderTask(event.task,false,event.persisted);resultStatus.textContent="阶段二：已使用本次可用素材提交创作请求，请查看原聊天区"+(event.warning?"；"+event.warning:"");status.textContent="本次可用创作元素及用途已加入消息。";
  }else if(event.type==="settled"){
-  if(displayedId===event.task.id&&!busy){renderTask(event.task,false,event.persisted);resultStatus.textContent=creationStatus[event.creationStatus]||event.creationStatus;if(event.warning)resultStatus.textContent+="；"+event.warning}
+  if(displayedId===event.task.id){renderTask(event.task,false,event.persisted);resultStatus.textContent=creationStatus[event.creationStatus]||event.creationStatus;if(event.warning)resultStatus.textContent+="；"+event.warning}
   if(!busy)void refreshArchive(displayedId);
  }else if(event.type==="failed"||event.type==="cancelled"){
   if(event.task){renderTask(event.task,false,event.persisted);void refreshArchive(event.task.id)}
