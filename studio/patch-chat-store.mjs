@@ -19,7 +19,7 @@ export function patchChatStore(source){
       isBusy?: () => boolean
       run?: (
         text: string,
-        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<string>,
+        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<{ text: string; completion: 'end_turn' | 'max_tokens' }>,
         commit: (content: string) => boolean
       ) => Promise<boolean>
     }
@@ -36,7 +36,7 @@ export function patchChatStore(source){
     })
     void studio.run(text, async (prompt, signal, onText) => {
       let output = ''
-      let completed = false
+      let completion: 'end_turn' | 'max_tokens' | undefined
       for await (const event of streamMessage(apiKey, {
         model: 'deepseek-v4-pro',
         system: SYSTEM_PROMPT,
@@ -52,12 +52,12 @@ export function patchChatStore(source){
           output += event.delta.text
           onText(event.delta.text)
         } else if (event.type === 'message_delta') {
-          if (event.delta.stop_reason !== 'end_turn') throw Error('素材提取未正常结束：' + event.delta.stop_reason)
-          completed = true
+          if (event.delta.stop_reason !== 'end_turn' && event.delta.stop_reason !== 'max_tokens') throw Error('素材提取未正常结束：' + event.delta.stop_reason)
+          completion = event.delta.stop_reason
         }
       }
-      if (!completed) throw Error('素材提取未完整结束')
-      return output
+      if (!completion) throw Error('素材提取未完整结束')
+      return { text: output, completion }
     }, (content) => {
       const latest = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
       const currentSession = targetSessionId === null ? undefined : getSession(targetSessionId)
