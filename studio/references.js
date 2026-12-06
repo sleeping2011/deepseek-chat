@@ -127,25 +127,29 @@ function createTwoStageBridge(getConfig,notify,archive){
      controller.signal.throwIfAborted();
      const name=active=item.模块;
      const meta={模块:name,参考用途:item.参考用途,...(item.资源说明?{资源说明:item.资源说明}:{})};
-     let output="",checkpoint=0,status="complete",errorMessage="";
+     let output="",checkpoint=0,status="complete",errorMessage="",receivedCharacters=0;
      announce({type:"module",module:name});
      const saveProgress=()=>{
       const chars=Array.from(output);
       while(chars.length-checkpoint>=CHECKPOINT_SIZE){
        checkpoint+=CHECKPOINT_SIZE;
        const saved=upsert({...meta,创作元素:chars.slice(0,checkpoint).join(""),status:"streaming",updatedAt:Date.now()});
-       announce({type:"checkpoint",module:name,characters:checkpoint,saved,warning,task:snapshot()});
+       announce({type:"checkpoint",module:name,characters:checkpoint,saved,warning,task:snapshot(),backup:saved?copySnapshot(task.results.find(r=>r.模块===name)):null});
       }
      };
      try{
       const result=await extract(composeExtractionPrompt(item),controller.signal,part=>{
        if(controller.signal.aborted||typeof part!=="string")return;
        output+=part;
+       receivedCharacters=Array.from(output).length;
        saveProgress();
        announce({type:"delta",module:name,text:part});
       });
-      if(typeof result==="string"){output=result}
-      else if(result&&typeof result.text==="string"){output=result.text;status=result.status||"complete"}
+      if(typeof result==="string"){if(result.startsWith(output)||!output)output=result}
+      else if(result&&typeof result.text==="string"){
+       status=result.status||"complete";
+       if(result.text.startsWith(output)||!output)output=result.text;
+      }
       else throw Error("提取接口返回格式异常");
       if(status==="refused"){output=""}
       if(controller.signal.aborted)status="cancelled";
@@ -158,7 +162,7 @@ function createTwoStageBridge(getConfig,notify,archive){
      if(status==="refused")output="";
      if(status==="complete"&&!output.trim())status="empty";
      if(status!=="refused")saveProgress();
-     const saved=upsert({...meta,创作元素:output,status,completedAt:Date.now(),...(errorMessage?{error:errorMessage}:{})});
+     const saved=upsert({...meta,创作元素:output,status,receivedCharacters:Math.max(receivedCharacters,Array.from(output).length),completedAt:Date.now(),...(errorMessage?{error:errorMessage}:{})});
      announce({type:"done",module:name,text:output,status,saved,warning,task:snapshot()});
      active=null;
      controller.signal.throwIfAborted();
