@@ -57,7 +57,8 @@ const requestStart=patched.indexOf("          {\n            model: initial.mode
 const requestEnd=patched.indexOf("\n          },\n          controller.signal",requestStart);
 assert.ok(requestStart>=0&&requestEnd>requestStart);
 const requestObject=patched.slice(requestStart,requestEnd)+"\n          }";
-const makeBody=vm.runInNewContext("(initial, titled, messages=[]) => { const MODEL='deepseek-flash', SYSTEM_PROMPT='identity', SAFETY_CHECK={level:'high'}, controller={}, titleRequests={has:()=>titled}, serverTools=search=>search?['read_url','web_search']:['read_url']; return ("+requestObject+"); }");
+// Execute in the test realm so deepStrictEqual checks data rather than cross-realm prototypes.
+const makeBody=vm.runInThisContext("(initial, titled, messages=[]) => { const MODEL='deepseek-flash', SYSTEM_PROMPT='identity', SAFETY_CHECK={level:'high'}, controller={}, titleRequests={has:()=>titled}, serverTools=search=>search?['read_url','web_search']:['read_url']; return ("+requestObject+"); }");
 for(const titled of [false,true]){
  for(const search of [false,true]){
   const pro=makeBody({model:'deepseek-v4-pro',thinking:true,search},titled);
