@@ -61,7 +61,39 @@ function composeExtractionPrompt(item){
 function composeExtractedMessage(text,results){
  return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(results.map(x=>({模块:x.模块,创作元素:x.创作元素})),null,2)+"\n【创作元素结束】\n\n根据主指令，结合以上创作元素完成创作任务。";
 }
-function createTwoStageBridge(getConfig,notify){
+
+const CHECKPOINT_PREFIX="creative-studio:extraction-checkpoint:v1:";
+function createExtractionCheckpointStore(storage){
+ const memory=new Map();
+ const valid=(record,name)=>record&&record.version===1&&record.module===name&&typeof record.key==="string"&&typeof record.text==="string"&&record.text.trim()&&typeof record.savedAt==="number";
+ return {
+  read(name){
+   if(memory.has(name))return memory.get(name);
+   try{const record=JSON.parse(storage?.getItem(CHECKPOINT_PREFIX+name)||"null");if(valid(record,name))return {...record,persisted:true}}catch{}
+   return null;
+  },
+  save(name,key,text){
+   const record={version:1,module:name,key,text,savedAt:Date.now()};
+   let persisted=false;
+   try{if(storage){storage.setItem(CHECKPOINT_PREFIX+name,JSON.stringify(record));persisted=true}}catch{}
+   const result={...record,persisted};memory.set(name,result);return result;
+  },
+  clear(){
+   let ok=true;
+   memory.clear();
+   for(const [,name] of TYPES){try{storage?.removeItem(CHECKPOINT_PREFIX+name)}catch{ok=false}}
+   return ok;
+  }
+ };
+}
+async function extractionCheckpointKey(prompt){
+ if(!root.crypto?.subtle||typeof TextEncoder==="undefined")return null;
+ const data=new TextEncoder().encode("deepseek-v4-pro:thinking-enabled:extraction-v1\n"+prompt);
+ const bytes=new Uint8Array(await root.crypto.subtle.digest("SHA-256",data));
+ return Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+}
+
+function createTwoStageBridge(getConfig,notify,options={}){
  let running=null;
  return {
   isBusy:()=>running!==null,
@@ -75,20 +107,32 @@ function createTwoStageBridge(getConfig,notify){
     if(!text.trim())throw Error("请先在聊天框输入主指令。");
     const items=buildReferenceItems(getConfig());
     if(!items.length)throw Error("请先添加参考材料。");
+    const reuse=options.reuse?.()!==false;
     notify({type:"start",modules:items.map(x=>x.模块)});
     const results=[];
     for(const item of items){
      controller.signal.throwIfAborted();
      active=item.模块;
      const name=active;
+     const prompt=composeExtractionPrompt(item);
+     const key=options.store?await (options.keyOf||extractionCheckpointKey)(prompt):null;
+     controller.signal.throwIfAborted();
+     const saved=key&&reuse?options.store.read(name):null;
+     if(saved&&saved.key===key&&saved.text.trim()){
+      results.push({模块:name,创作元素:saved.text});
+      notify({type:"reused",module:name,text:saved.text,persisted:saved.persisted});
+      active=null;
+      continue;
+     }
      notify({type:"module",module:name});
-     const output=await extract(composeExtractionPrompt(item),controller.signal,part=>{
+     const output=await extract(prompt,controller.signal,part=>{
       if(!controller.signal.aborted)notify({type:"delta",module:name,text:part});
      });
      controller.signal.throwIfAborted();
      if(typeof output!=="string"||!output.trim())throw Error("提取结果为空："+name);
      results.push({模块:name,创作元素:output});
-     notify({type:"done",module:name,text:output});
+     const record=key?options.store.save(name,key,output):null;
+     notify({type:"done",module:name,text:output,persisted:record?.persisted??false});
      active=null;
     }
     controller.signal.throwIfAborted();
@@ -178,6 +222,6 @@ $("clear").onclick=()=>{if(confirm("清空本页全部配置？")){apply({versio
 refresh();
 return {getConfig:current};
 }
-root.StudioReferenceConfig={LIMIT,TYPES,RULES,defaults,count,validate,mount,buildReferenceItems,composeChatMessage,createChatBridge,composeExtractionPrompt,composeExtractedMessage,createTwoStageBridge};
+root.StudioReferenceConfig={LIMIT,TYPES,RULES,defaults,count,validate,mount,buildReferenceItems,composeChatMessage,createChatBridge,composeExtractionPrompt,composeExtractedMessage,createTwoStageBridge,createExtractionCheckpointStore,extractionCheckpointKey};
 if(typeof document!=="undefined"&&location.pathname==="/studio/references.html")mount(document);
 })(globalThis);
