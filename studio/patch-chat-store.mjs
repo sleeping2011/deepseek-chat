@@ -10,7 +10,8 @@ export function patchChatStore(source){
  if(b<a)throw Error("Unexpected upstream sender boundary");
  let send=source.slice(a,b);
  const replace=(from,to)=>{if(send.split(from).length!==2)throw Error("Unexpected upstream anchor: "+from);send=send.replace(from,to)};
- replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: string): boolean => {");
+ replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[] }): boolean => {");
+ replace("  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)", "  const prepared = studioPrepared?.draft ?? prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)");
  replace("  const { text, files } = prepared",`  const { text, files } = prepared
   const studio = (globalThis as typeof globalThis & {
     StudioChatReferences?: {
@@ -19,7 +20,7 @@ export function patchChatStore(source){
       isBusy?: () => boolean
       run?: (
         text: string,
-        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<string>,
+        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<string | { text: string; status: string }>,
         commit: (content: string) => boolean
       ) => Promise<boolean>
     }
@@ -29,14 +30,9 @@ export function patchChatStore(source){
     const apiKey = useSettings.getState().apiKey
     if (!apiKey || get().activeId !== targetSessionId) return false
     const originalSession = targetSessionId === null ? undefined : getSession(targetSessionId)
-    const originalPath = originalSession ? getVisibleMessages(originalSession).map(m => m.id).join(',') : ''
-    let contextChanged = false
-    const unsubscribe = useChatStore.subscribe(state => {
-      if (state.activeId !== targetSessionId || state.importingHistory) contextChanged = true
-    })
+    const originalHistory = originalSession ? getVisibleMessages(originalSession).slice() : []
     void studio.run(text, async (prompt, signal, onText) => {
       let output = ''
-      let completed = false
       for await (const event of streamMessage(apiKey, {
         model: 'deepseek-v4-pro',
         system: SYSTEM_PROMPT,
@@ -52,25 +48,31 @@ export function patchChatStore(source){
           output += event.delta.text
           onText(event.delta.text)
         } else if (event.type === 'message_delta') {
-          if (event.delta.stop_reason !== 'end_turn') throw Error('素材提取未正常结束：' + event.delta.stop_reason)
-          completed = true
+          if (event.delta.stop_reason === 'refusal') return { text: '', status: 'refused' }
+          if (event.delta.stop_reason === 'end_turn') return { text: output, status: 'complete' }
+          if (event.delta.stop_reason === 'max_tokens') return { text: output, status: 'truncated' }
+          return { text: output, status: 'interrupted' }
         }
       }
-      if (!completed) throw Error('素材提取未完整结束')
-      return output
+      return { text: output, status: 'interrupted' }
     }, (content) => {
-      const latest = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
-      const currentSession = targetSessionId === null ? undefined : getSession(targetSessionId)
-      const currentPath = currentSession ? getVisibleMessages(currentSession).map(m => m.id).join(',') : ''
-      if (contextChanged || originalPath !== currentPath || !latest || latest.text !== text || get().activeId !== targetSessionId ||
-          get().importingHistory || useSettings.getState().apiKey !== apiKey ||
-          JSON.stringify(latest.files.map(f => [f.id, f.serverId])) !== JSON.stringify(files.map(f => [f.id, f.serverId]))) return false
-      return sendMessage(targetSessionId, content)
-    }).finally(unsubscribe)
+      if (get().importingHistory || useSettings.getState().apiKey !== apiKey) return false
+      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory })
+    })
     return false
   }
   if (sessionId === null) {`);
- replace("    content: text,","    content: studioPrepared ?? studio?.consume(text) ?? text,");
+ replace("    content: text,","    content: studioPrepared?.content ?? studio?.consume(text) ?? text,");
+ replace("      activeId: session.id,", "      activeId: !studioPrepared || state.activeId === targetSessionId ? session.id : state.activeId,");
+ replace("  const history = getVisibleMessages(current)", "  const history = studioPrepared?.history ?? getVisibleMessages(current)\n  if (studioPrepared && history.some(message => !current.messages.some(existing => existing.id === message.id))) return false");
+ replace("  clearSentDraft(targetSessionId)", `  if (!studioPrepared) {
+    clearSentDraft(targetSessionId)
+  } else {
+    const latest = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)
+    if (latest?.text === text && JSON.stringify(latest.files.map(f => f.id)) === JSON.stringify(files.map(f => f.id))) {
+      clearSentDraft(targetSessionId)
+    }
+  }`);
  replace("  const reply = createReply()",`  const reply = createReply()
   if (studioPrepared !== undefined) {
     reply.model = 'deepseek-v4-pro'
