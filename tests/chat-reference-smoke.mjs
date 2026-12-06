@@ -138,3 +138,70 @@ twoStage.cancel();release("partial");
 assert.equal(await blocked,false);
 assert.equal(twoStage.isBusy(),false);
 console.log("PASS: independent extraction, extracted-only synthesis, fail-stop, cancel, duplicate protection and draft validation");
+
+ 
+// Durable checkpoint regression: only normally completed results are saved.
+const backing=new Map();
+const storage={getItem:k=>backing.get(k)??null,setItem:(k,v)=>backing.set(k,v),removeItem:k=>backing.delete(k)};
+const cpConfig={version:1,instruction:"",references:api.defaults()};
+cpConfig.references[0].material="普通人物背景";
+cpConfig.references[1].material="普通人物发展";
+const cpStore=api.createExtractionCheckpointStore(storage);
+const cpEvents=[];
+let cpCalls=0,cpSubmitted=0;
+const cpOptions={store:cpStore,keyOf:async p=>"test-key:"+p};
+const cpBridge=api.createTwoStageBridge(()=>cpConfig,e=>cpEvents.push(e),cpOptions);
+assert.equal(await cpBridge.run("创作主指令",async (prompt,signal,emit)=>{
+ cpCalls++;
+ if(cpCalls===1)return "正常完成的人物设定";
+ emit("未确认的流式预览");
+ throw Error("素材提取未正常结束：refusal");
+},()=>{cpSubmitted++;return true}),false);
+assert.equal(cpSubmitted,0);
+assert.equal(cpStore.read("人物底色").text,"正常完成的人物设定");
+assert.equal(cpStore.read("人物轨迹"),null);
+assert.ok(!JSON.stringify([...backing]).includes("未确认的流式预览"));
+assert.equal(backing.size,1);
+// Reload in a new store and resume only missing module.
+const restored=api.createExtractionCheckpointStore(storage);
+assert.equal(restored.read("人物底色").persisted,true);
+const resumed=api.createTwoStageBridge(()=>cpConfig,e=>cpEvents.push(e),{...cpOptions,store:restored});
+let cpFinal;
+assert.equal(await resumed.run("新的创作主指令",async prompt=>{
+ cpCalls++;
+ assert.ok(prompt.includes("普通人物发展"));
+ return "正常完成的人物轨迹";
+},message=>{cpFinal=message;cpSubmitted++;return true}),true);
+assert.equal(cpCalls,3);
+assert.equal(cpSubmitted,1);
+assert.ok(cpFinal.includes("正常完成的人物设定"));
+assert.ok(cpFinal.includes("正常完成的人物轨迹"));
+assert.ok(!cpFinal.includes("未确认的流式预览"));
+assert.equal(cpEvents.filter(e=>e.type==="reused").length,1);
+assert.equal(backing.size,2);
+// Changed selection parameter invalidates only its own cached result.
+cpConfig.references[0].location="新人物";
+assert.equal(await resumed.run("创作主指令",async prompt=>{
+ cpCalls++;
+ assert.ok(prompt.includes("新人物"));
+ return "新人物的正常结果";
+},()=>true),true);
+assert.equal(cpCalls,4);
+assert.equal(restored.read("人物底色").text,"新人物的正常结果");
+// A failed fresh extraction cannot overwrite an earlier accepted checkpoint.
+const fresh=api.createTwoStageBridge(()=>cpConfig,()=>{},{...cpOptions,store:restored,reuse:()=>false});
+assert.equal(await fresh.run("创作主指令",async (prompt,signal,emit)=>{
+ emit("被拒绝的预览");
+ throw Error("refusal");
+},()=>{throw Error("must not submit")}),false);
+assert.equal(restored.read("人物底色").text,"新人物的正常结果");
+assert.ok(!JSON.stringify([...backing]).includes("被拒绝的预览"));
+// Storage failures keep completed material in memory without claiming persistence.
+const unavailable=api.createExtractionCheckpointStore({getItem(){throw Error("blocked")},setItem(){throw Error("quota")},removeItem(){throw Error("blocked")}});
+assert.equal(unavailable.save("人物底色","key","正常结果").persisted,false);
+assert.equal(unavailable.read("人物底色").text,"正常结果");
+assert.equal(unavailable.clear(),false);
+assert.equal(restored.clear(),true);
+assert.equal(backing.size,0);
+assert.equal(restored.read("人物底色"),null);
+console.log("PASS: confirmed-only extraction checkpoints, durable restore, exact-config reuse, failure isolation and storage fallback");
