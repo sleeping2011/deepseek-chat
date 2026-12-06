@@ -11,7 +11,7 @@ if(typeof document==="undefined")return;
 if(!root.StudioReferenceConfig||document.getElementById("studio-reference-panel"))return;
 const panel=document.createElement("details");
 panel.id="studio-reference-panel";
-panel.innerHTML='<summary class="sr-heading">参考材料配置 <span>本地 · 未启用</span></summary><div class="sr-body"><p class="sr-note">主指令仍在原聊天框输入。双阶段模式先独立提取各模块素材，再用提取结果创作；自动补充模式沿用原来的单次请求。</p><div id="slots"></div><p id="total"></p><label>创作模式<select id="sr-mode"><option value="two-stage">V3 双阶段创作 · Pro + 深度思考</option><option value="supplement">V3 自动补充</option></select></label><button type="button" id="sr-show-results">查看素材提取结果</button><label class="sr-send-toggle"><input type="checkbox" id="sr-include" disabled> 将参考材料加入下一条聊天消息</label><p class="sr-note" id="sr-send-status" role="status">请先添加参考材料。</p><div class="sr-actions"><button type="button" id="export">导出材料配置</button><button type="button" id="clear">清空配置</button></div><label>导入材料配置 JSON<input id="import" type="file" accept=".json,application/json"></label><p id="feedback" role="status"></p><p class="sr-note">开关默认关闭，成功提交创作后自动关闭。双阶段模式会产生多次 API 调用及相应费用；每累计 500 个输出字符自动备份，模块结束时保存尾部；各模块结束后自动开始创作。长材料可能超过模型上下文限制。</p></div>';
+panel.innerHTML='<summary class="sr-heading">参考材料配置 <span>本地 · 未启用</span></summary><div class="sr-body"><p class="sr-note">主指令仍在原聊天框输入。独立任务流先执行各模块提取，再用本次可用结果创作；自动补充模式沿用原来的单次请求。</p><div id="slots"></div><p id="total"></p><label>创作模式<select id="sr-mode"><option value="two-stage">V3 独立任务流 · Pro + 深度思考</option><option value="supplement">V3 自动补充</option></select></label><button type="button" id="sr-show-results">查看素材提取结果</button><label class="sr-send-toggle"><input type="checkbox" id="sr-include" disabled> 启用参考材料创作</label><p class="sr-note" id="sr-send-status" role="status">请先添加参考材料。</p><div class="sr-actions"><button type="button" id="export">导出材料配置</button><button type="button" id="clear">清空配置</button></div><label>导入材料配置 JSON<input id="import" type="file" accept=".json,application/json"></label><p id="feedback" role="status"></p><p class="sr-note">开关默认关闭，成功提交创作后自动关闭。双阶段模式会产生多次 API 调用及相应费用；每累计 500 个输出字符自动备份，模块结束时保存尾部；各模块结束后自动开始创作。长材料可能超过模型上下文限制。</p></div>';
 document.body.append(panel);
 const include=panel.querySelector("#sr-include"),status=panel.querySelector("#sr-send-status"),heading=panel.querySelector(".sr-heading span");
 const mode=panel.querySelector("#sr-mode");
@@ -64,6 +64,7 @@ function renderTask(task,restored=false){
   slot.purpose.textContent=module?module.参考用途+(module.资源说明?"｜"+module.资源说明:""):"";
   slot.state.textContent=saved?((extractionStatus[saved.status]||(saved.创作元素.trim()?"提取完成":"无可用内容"))+" · "+Array.from(saved.创作元素).length+" 字符"):module?(task.status==="extracting"?"等待提取":"未完成"):"未配置";
   slot.output.textContent=saved?(saved.创作元素||"（本模块无可用输出）"):"";
+  slot.state.title=saved?.error||"";
  }
  if(restored)resultStatus.textContent="已恢复本地批次 · "+task.results.filter(r=>r.status!=="streaming").length+"/"+task.modules.length+" 模块结束"+(task.status==="submitted"?"；创作请求曾提交":"；不会自动重新发送");
 }
