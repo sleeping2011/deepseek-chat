@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import {fileURLToPath} from "node:url";
 
-// Patch only the pinned upstream sender; fail closed if upstream changes.
+// Patch the pinned upstream sender and model-specific request options; fail closed on changes.
 export function patchChatStore(source){
  const start="export const sendMessage = (targetSessionId: string | null) => {";
  const end="/** 重新生成当前路径上的回答";
@@ -75,8 +75,16 @@ export function patchChatStore(source){
   if (studioPrepared !== undefined) {
     reply.model = 'deepseek-v4-pro'
     reply.thinking = true
+    reply.search = false
   }`);
- return source.slice(0,a)+send+source.slice(b);
+ let patched=source.slice(0,a)+send+source.slice(b);
+ const replaceOnce=(from,to)=>{if(patched.split(from).length!==2)throw Error("Unexpected upstream request anchor: "+from);patched=patched.replace(from,to)};
+ // Pro does not support Flash-only search, link reading or server-generated titles.
+ replaceOnce("  if (!getSession(sessionId)?.title) {\n    titleRequests.add(controller)\n  }", "  if (initial.model !== 'deepseek-v4-pro' && !getSession(sessionId)?.title) {\n    titleRequests.add(controller)\n  }");
+ replaceOnce("            tools: serverTools(initial.search ?? false),\n            ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),", "            tools: initial.model === 'deepseek-v4-pro' ? [] : serverTools(initial.search ?? false),\n            ...(initial.model !== 'deepseek-v4-pro' && titleRequests.has(controller) ? { title: { enabled: true } } : {}),");
+ // Retry an existing Pro answer using its original model and extracted user message.
+ replaceOnce("  const history = path.slice(0, index - 1)\n  const reply = createReply()", "  const history = path.slice(0, index - 1)\n  const reply = createReply()\n  if (path[index]?.role === 'assistant' && path[index].model === 'deepseek-v4-pro') {\n    reply.model = 'deepseek-v4-pro'\n    reply.thinking = path[index].thinking ?? true\n    reply.search = false\n  }");
+ return patched;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const path=process.argv[2];
