@@ -242,3 +242,24 @@ assert.ok(patched.includes("event.delta.stop_reason === 'refusal'"));
 assert.ok(patched.includes("draft: prepared, history: originalHistory"));
 assert.ok(patched.includes("studioPrepared?.draft ?? prepareDraftMessage"));
 console.log("PASS: Unicode 500-character checkpoints, interrupted tails, truncation, refusal exclusion and frozen task handoff");
+
+const separateEvents=[];
+let separateId,separateMessage,shortCalls=0;
+const separate=api.createTwoStageBridge(()=>config,e=>{separateEvents.push(e);if(e.type==="start")separateId=e.task.id},archive);
+assert.equal(await separate.run(original,async(prompt,signal,emit)=>{
+ if(++shortCalls===1){
+  emit("甲".repeat(4000));
+  return {text:"",status:"complete"};
+ }
+ emit("乙".repeat(520));return {text:"乙".repeat(500),status:"truncated"};
+},message=>{separateMessage=message;return true}),true);
+const separateSaved=archive.read(separateId);
+assert.equal(separateSaved.results[0].创作元素.length,4000);
+assert.equal(separateSaved.results[1].创作元素.length,520);
+assert.ok(separateMessage.includes("甲".repeat(4000)));
+assert.ok(separateMessage.includes("乙".repeat(520)));
+assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").length,8);
+assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").at(-1).backup.创作元素.length,4000);
+assert.equal(archive.read(refusedTask).results[0].创作元素,"");
+assert.equal(archive.read(refusedTask).results[0].receivedCharacters,660);
+console.log("PASS: 4000-character saved result survives shorter normal terminal payload; refused output excluded");
