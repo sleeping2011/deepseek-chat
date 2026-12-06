@@ -57,7 +57,7 @@ const requestStart=patched.indexOf("          {\n            model: initial.mode
 const requestEnd=patched.indexOf("\n          },\n          controller.signal",requestStart);
 assert.ok(requestStart>=0&&requestEnd>requestStart);
 const requestObject=patched.slice(requestStart,requestEnd)+"\n          }";
-const makeBody=vm.runInNewContext("(initial, titled) => { const MODEL='deepseek-flash', SYSTEM_PROMPT='identity', messages=[], SAFETY_CHECK={level:'high'}, controller={}, titleRequests={has:()=>titled}, serverTools=search=>search?['read_url','web_search']:['read_url']; return ("+requestObject+"); }");
+const makeBody=vm.runInNewContext("(initial, titled, messages=[]) => { const MODEL='deepseek-flash', SYSTEM_PROMPT='identity', SAFETY_CHECK={level:'high'}, controller={}, titleRequests={has:()=>titled}, serverTools=search=>search?['read_url','web_search']:['read_url']; return ("+requestObject+"); }");
 for(const titled of [false,true]){
  for(const search of [false,true]){
   const pro=makeBody({model:'deepseek-v4-pro',thinking:true,search},titled);
@@ -75,7 +75,32 @@ for(const titled of [false,true]){
 const defaultBody=makeBody({model:null,search:false},true);
 assert.equal(defaultBody.model,'deepseek-flash');
 assert.equal(defaultBody.title.enabled,true);
-console.log("PASS: actual Pro and Flash request parameters, title compatibility and retry preservation");
+// Mixed-model history: old and current reminder markers, signed Flash tool history,
+// ordinary conversation text, attachments, and Pro continuation thinking.
+const history=[
+ {role:'latest_reminder',content:'old metadata'},
+ {role:'user',content:'original question'},
+ {role:'assistant',content:[{type:'text',text:'previous answer'},{type:'server_tool_use',name:'deepseek_read_url'},{type:'web_fetch_tool_result',signature:'signed'},{type:'web_search_tool_result'}]},
+ {role:'latest_reminder',content:'current metadata'},
+ {role:'user',content:[{type:'document',source:{type:'file',file_id:'file-1'}},{type:'text',text:'main instruction and extracted elements'}]},
+ {role:'assistant',content:[{type:'thinking',thinking:'prefix reasoning',signature:'pro-signature'},{type:'text',text:'continue this'}]}
+];
+const before=JSON.stringify(history);
+const proHistory=makeBody({model:'deepseek-v4-pro',thinking:true,search:true},true,history);
+assert.deepEqual(proHistory.messages.map(m=>m.role),['user','assistant','user','assistant']);
+assert.deepEqual(proHistory.messages[1].content,[{type:'text',text:'previous answer'}]);
+assert.deepEqual(proHistory.messages[2],history[4]);
+assert.deepEqual(proHistory.messages[3],history[5]);
+assert.equal(proHistory.tools.length,0);
+assert.equal(Object.hasOwn(proHistory,'title'),false);
+assert.equal(proHistory.safety_check.level,'high');
+assert.equal(JSON.stringify(history),before);
+const flashHistory=makeBody({model:'deepseek-flash',thinking:true,search:true},true,history);
+assert.deepEqual(flashHistory.messages,history);
+assert.equal(flashHistory.tools.length,2);
+assert.equal(flashHistory.title.enabled,true);
+assert.ok(patched.includes("const latestReminder = initial.model === 'deepseek-v4-pro'"));
+console.log("PASS: model-specific full request compatibility, mixed history, prefix and unchanged local data");
 assert.throws(()=>patchChatStore(patched));
 console.log("PASS: opt-in references, one-shot snapshot, selection metadata, ordinary chat, immutable history and pinned upstream patch");
 
