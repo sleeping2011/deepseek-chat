@@ -109,7 +109,7 @@ const notices=[],calls=[];
 const twoStage=api.createTwoStageBridge(()=>config,e=>notices.push(e));
 let finalMessage;
 assert.equal(await twoStage.run(original,async(prompt,signal,emit)=>{
- calls.push(prompt);emit("已");emit("提取");
+ calls.push(prompt);await emit("已");await emit("提取");
  return "已提取-"+calls.length;
 },message=>{finalMessage=message;return true}),true);
 assert.equal(calls.length,2);
@@ -210,56 +210,75 @@ const checkpointBridge=api.createTwoStageBridge(()=>config,e=>{
 assert.equal(await checkpointBridge.run(original,async(prompt,signal,emit)=>{
  attempted++;
  if(attempted===1){
-  emit("甲".repeat(499));assert.equal(checkpoints.length,0);
-  emit("🌱");assert.equal(checkpoints[0],500);
-  emit("乙".repeat(750));assert.equal(checkpoints[1],1000);
-  assert.equal(Array.from(archive.read(checkpointTask).results[0].创作元素).length,1000);
+  await emit("甲".repeat(299));assert.equal(checkpoints.length,0);
+  await emit("🌱");assert.equal(checkpoints[0],300);
+  await emit("乙".repeat(750));assert.equal(checkpoints[1],600);
+  assert.equal(Array.from(archive.read(checkpointTask).results[0].创作元素).length,900);
   throw Error("simulated interrupted stream");
  }
- emit("丙".repeat(550));return {text:"丙".repeat(550),status:"truncated"};
+ await emit("丙".repeat(550));return {text:"丙".repeat(550),status:"truncated"};
 },message=>{phaseTwo=message;return true}),true);
 assert.equal(attempted,2);
-assert.deepEqual(checkpoints,[500,1000,500]);
+assert.deepEqual(checkpoints,[300,600,900,300]);
 assert.deepEqual(states,["interrupted","truncated"]);
 const recovered=archive.read(checkpointTask);
-assert.equal(Array.from(recovered.results[0].创作元素).length,1250);
+assert.equal(Array.from(recovered.results[0].创作元素).length,1050);
 assert.equal(recovered.results[1].创作元素.length,550);
 assert.ok(phaseTwo.includes("乙".repeat(750)));
 assert.ok(phaseTwo.includes("丙".repeat(550)));
 let refusedTask,refusedMessage,refusedCalls=0;
 const refusals=api.createTwoStageBridge(()=>config,e=>{if(e.type==="start")refusedTask=e.task.id},archive);
 assert.equal(await refusals.run(original,async(prompt,signal,emit)=>{
- if(++refusedCalls===1){emit("provisional".repeat(60));return {text:"",status:"refused"}}
+ if(++refusedCalls===1){await emit("provisional".repeat(60));return {text:"",status:"refused"}}
  return "";
 },message=>{refusedMessage=message;return true}),true);
-assert.equal(archive.read(refusedTask).results[0].创作元素,"");
+assert.equal(archive.read(refusedTask).results[0].创作元素,"provisional".repeat(60));
 assert.equal(archive.read(refusedTask).results[0].status,"refused");
 assert.ok(!refusedMessage.includes("provisional"));
 assert.ok(!refusedMessage.includes("人物底色"));
+assert.equal(refusedMessage,original);
 assert.equal(refusedCalls,2);
 assert.ok(patched.includes("event.delta.stop_reason === 'max_tokens'"));
 assert.ok(patched.includes("event.delta.stop_reason === 'refusal'"));
 assert.ok(patched.includes("draft: prepared, history: originalHistory"));
 assert.ok(patched.includes("studioPrepared?.draft ?? prepareDraftMessage"));
-console.log("PASS: Unicode 500-character checkpoints, interrupted tails, truncation, refusal exclusion and frozen task handoff");
+console.log("PASS: Unicode 300-character checkpoints, interrupted tails, truncation, refusal exclusion and frozen task handoff");
 
 const separateEvents=[];
 let separateId,separateMessage,shortCalls=0;
 const separate=api.createTwoStageBridge(()=>config,e=>{separateEvents.push(e);if(e.type==="start")separateId=e.task.id},archive);
 assert.equal(await separate.run(original,async(prompt,signal,emit)=>{
  if(++shortCalls===1){
-  emit("甲".repeat(4000));
+  await emit("甲".repeat(4000));
   return {text:"",status:"complete"};
  }
- emit("乙".repeat(520));return {text:"乙".repeat(500),status:"truncated"};
+ await emit("乙".repeat(520));return {text:"乙".repeat(500),status:"truncated"};
 },message=>{separateMessage=message;return true}),true);
 const separateSaved=archive.read(separateId);
 assert.equal(separateSaved.results[0].创作元素.length,4000);
 assert.equal(separateSaved.results[1].创作元素.length,520);
 assert.ok(separateMessage.includes("甲".repeat(4000)));
 assert.ok(separateMessage.includes("乙".repeat(520)));
-assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").length,8);
-assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").at(-1).backup.创作元素.length,4000);
-assert.equal(archive.read(refusedTask).results[0].创作元素,"");
+assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").length,13);
+assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").at(-1).backup.创作元素.length,3900);
+assert.equal(archive.read(refusedTask).results[0].创作元素,"provisional".repeat(60));
 assert.equal(archive.read(refusedTask).results[0].receivedCharacters,660);
 console.log("PASS: 4000-character saved result survives shorter normal terminal payload; refused output excluded");
+
+let retryMessage,settleCreation;
+assert.equal(await separate.retry(separateId,"新的创作指令",(message,settle)=>{retryMessage=message;settleCreation=settle;return true}),true);
+assert.ok(retryMessage.startsWith("新的创作指令\n"));
+assert.ok(retryMessage.includes("甲".repeat(4000))&&retryMessage.includes("乙".repeat(520)));
+assert.equal(shortCalls,2);
+const retryTask=archive.list().find(t=>t.sourceTaskId===separateId);
+assert.equal(retryTask.mainInstruction,"新的创作指令");
+assert.notEqual(retryTask.id,separateId);
+settleCreation("failed");
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.equal(archive.read(retryTask.id).status,"creation-failed");
+assert.equal(archive.read(separateId).status,"submitted");
+assert.equal(archive.read(separateId).mainInstruction,original);
+assert.equal(archive.read(retryTask.id).results[0].创作元素.length,4000);
+assert.ok(patched.includes("await onText(event.delta.text)"));
+assert.ok(patched.includes("streamingReply.then(studioPrepared.onSettled"));
+console.log("PASS: reuse durable source with new instruction, unique retry ID, no extraction, actual terminal status, original archive unchanged");

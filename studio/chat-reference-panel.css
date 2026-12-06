@@ -35,3 +35,5 @@
 #studio-extraction-results .sr-live-box{margin-top:8px;padding:6px;border:1px dashed #c8d2df;border-radius:6px;background:#f8fafc}
 #studio-extraction-results .sr-live-box summary{font-size:12px;color:#64748b;cursor:pointer}
 #studio-extraction-results .sr-live-box[hidden]{display:none!important}
+
+#sr-reuse{margin:6px 0;max-width:100%} #sr-reuse-hint{margin:4px 0 10px;overflow-wrap:anywhere}

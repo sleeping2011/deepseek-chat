@@ -10,7 +10,7 @@ export function patchChatStore(source){
  if(b<a)throw Error("Unexpected upstream sender boundary");
  let send=source.slice(a,b);
  const replace=(from,to)=>{if(send.split(from).length!==2)throw Error("Unexpected upstream anchor: "+from);send=send.replace(from,to)};
- replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[] }): boolean => {");
+ replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[]; onSettled?: (status: string) => void }): boolean => {");
  replace("  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)", "  const prepared = studioPrepared?.draft ?? prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)");
  replace("  const { text, files } = prepared",`  const { text, files } = prepared
   const studio = (globalThis as typeof globalThis & {
@@ -20,8 +20,8 @@ export function patchChatStore(source){
       isBusy?: () => boolean
       run?: (
         text: string,
-        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => void) => Promise<string | { text: string; status: string }>,
-        commit: (content: string) => boolean
+        extract: (prompt: string, signal: AbortSignal, onText: (part: string) => Promise<void>) => Promise<string | { text: string; status: string }>,
+        commit: (content: string, onSettled?: (status: string) => void) => boolean
       ) => Promise<boolean>
     }
   }).StudioChatReferences`);
@@ -43,10 +43,10 @@ export function patchChatStore(source){
       }, signal)) {
         if (event.type === 'content_block_start' && event.content_block.type === 'text') {
           output += event.content_block.text
-          onText(event.content_block.text)
+          await onText(event.content_block.text)
         } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
           output += event.delta.text
-          onText(event.delta.text)
+          await onText(event.delta.text)
         } else if (event.type === 'message_delta') {
           if (event.delta.stop_reason === 'refusal') return { text: '', status: 'refused' }
           if (event.delta.stop_reason === 'end_turn') return { text: output, status: 'complete' }
@@ -55,9 +55,9 @@ export function patchChatStore(source){
         }
       }
       return { text: output, status: 'interrupted' }
-    }, (content) => {
+    }, (content, onSettled) => {
       if (get().importingHistory || useSettings.getState().apiKey !== apiKey) return false
-      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory })
+      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled })
     })
     return false
   }
@@ -79,6 +79,10 @@ export function patchChatStore(source){
     reply.thinking = true
     reply.search = false
   }`);
+ replace("  void streamReply(sessionId, reply, { history, question })",`  const streamingReply = streamReply(sessionId, reply, { history, question })
+  if (studioPrepared?.onSettled) {
+    void streamingReply.then(studioPrepared.onSettled, () => studioPrepared.onSettled?.('failed'))
+  }`);
  let patched=source.slice(0,a)+send+source.slice(b);
  const replaceOnce=(from,to)=>{if(patched.split(from).length!==2)throw Error("Unexpected upstream request anchor: "+from);patched=patched.replace(from,to)};
  // Pro does not support Flash-only search, link reading or server-generated titles.
@@ -91,6 +95,7 @@ export function patchChatStore(source){
  replaceOnce("            messages,\n            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },", "            messages: initial.model === 'deepseek-v4-pro'\n              ? messages.filter(message => message.role !== 'latest_reminder').map(message =>\n                  message.role === 'assistant'\n                    ? { ...message, content: message.content.filter(block => block.type === 'text' || block.type === 'thinking') }\n                    : message)\n              : messages,\n            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },");
  // Retry an existing Pro answer using its original model and extracted user message.
  replaceOnce("  const history = path.slice(0, index - 1)\n  const reply = createReply()", "  const history = path.slice(0, index - 1)\n  const reply = createReply()\n  if (path[index]?.role === 'assistant' && path[index].model === 'deepseek-v4-pro') {\n    reply.model = 'deepseek-v4-pro'\n    reply.thinking = path[index].thinking ?? true\n    reply.search = false\n  }");
+ replaceOnce("    persist(sessionId)\n  }\n}", "    persist(sessionId)\n  }\n  return reply.status === 'done'\n    ? reply.stopReason === 'end_turn' ? 'complete' : reply.stopReason === 'max_tokens' ? 'truncated' : reply.stopReason === 'refusal' ? 'refused' : 'interrupted'\n    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n}");
  return patched;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){

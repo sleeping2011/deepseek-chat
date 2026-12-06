@@ -99,12 +99,13 @@ function createBrowserExtractionArchive(root,legacy){
    db.createObjectStore("tasks",{keyPath:"id"});
    db.createObjectStore("modules",{keyPath:["taskId","name"]}).createIndex("taskId","taskId");
   };
-  request.onerror=request.onblocked=()=>resolve(null);
-  request.onsuccess=()=>resolve(request.result);
+  let fallback=false;
+  request.onerror=request.onblocked=()=>{fallback=true;resolve(null)};
+  request.onsuccess=()=>{if(fallback)request.result.close();else resolve(request.result)};
  });
  const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
  const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error||Error("本地数据库事务失败"))});
- const attach=(task,rows)=>({...task,results:rows.map(row=>row.result)});
+ const attach=(task,rows)=>({...task,results:task.modules.flatMap(module=>rows.filter(row=>row.name===module.模块).map(row=>row.result))});
  return {
   async save(task){
    const db=await open;if(!db)return legacy.save(task);
@@ -154,9 +155,9 @@ function createTwoStageBridge(getConfig,notify,archive){
    catch(error){warning="创作元素备份失败："+String(error?.message||error);return false}
   }
   const upsert=result=>persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),result]});
-  async function submit(text,commit){
+  async function submit(text,commit,sourceResults=[]){
    await persist({...task,status:"ready"});
-   let results=persisted?.results||[];
+   let results=persisted?.results||sourceResults;
    try{results=(await store.read(task.id)).results}catch(error){warning=warning||"读取备份失败："+String(error?.message||error)}
    controller.signal.throwIfAborted();
    event("ready");
@@ -211,8 +212,8 @@ function createTwoStageBridge(getConfig,notify,archive){
       const result=await extract(composeExtractionPrompt(item),controller.signal,async part=>{
        if(controller.signal.aborted||typeof part!=="string")return;
        output+=part;receivedCharacters=Array.from(output).length;
-       await saveProgress();
        s.event("delta",{module:name,text:part});
+       await saveProgress();
       });
       if(typeof result==="string"){if(result.startsWith(output)||!output)output=result}
       else if(result&&typeof result.text==="string"){
@@ -251,8 +252,7 @@ function createTwoStageBridge(getConfig,notify,archive){
     await s.persist({version:1,id:newId(),sourceTaskId:id,createdAt:Date.now(),status:"ready",mainInstruction:text,modules:old.modules,results:old.results.map(r=>r.status==="streaming"?{...r,status:"interrupted"}:r)});
     s.event("retry-start");
     // Reuse the already durable source if the new metadata cannot be written.
-    if(!s.task)throw Error("无法读取素材");
-    await s.submit(text,commit);return true;
+    await s.submit(text,commit,old.results);return true;
    }catch(error){
     if(s.task)await s.persist({...s.task,status:"failed"});
     s.event("failed",{message:String(error?.message||error)});return false;
