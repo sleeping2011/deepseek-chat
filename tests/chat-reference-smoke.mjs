@@ -49,7 +49,33 @@ assert.ok(patched.includes("void studio.run(text"));
 assert.ok(patched.includes("reply.thinking = true"));
 assert.ok(patched.includes("reply.model = 'deepseek-v4-pro'"));
 assert.ok(patched.includes("safety_check: SAFETY_CHECK"));
-assert.equal(patched.slice(patched.indexOf("/** 重新生成当前路径上的回答")),source.slice(source.indexOf("/** 重新生成当前路径上的回答")));
+assert.ok(patched.includes("if (initial.model !== 'deepseek-v4-pro' && !getSession(sessionId)?.title)"));
+assert.ok(patched.includes("reply.thinking = path[index].thinking ?? true"));
+assert.ok(patched.includes("reply.search = false"));
+// Execute the actual patched request object, including the title spread.
+const requestStart=patched.indexOf("          {\n            model: initial.model ?? MODEL,");
+const requestEnd=patched.indexOf("\n          },\n          controller.signal",requestStart);
+assert.ok(requestStart>=0&&requestEnd>requestStart);
+const requestObject=patched.slice(requestStart,requestEnd)+"\n          }";
+const makeBody=vm.runInNewContext("(initial, titled) => { const MODEL='deepseek-flash', SYSTEM_PROMPT='identity', messages=[], SAFETY_CHECK={level:'high'}, controller={}, titleRequests={has:()=>titled}, serverTools=search=>search?['read_url','web_search']:['read_url']; return ("+requestObject+"); }");
+for(const titled of [false,true]){
+ for(const search of [false,true]){
+  const pro=makeBody({model:'deepseek-v4-pro',thinking:true,search},titled);
+  assert.equal(pro.model,'deepseek-v4-pro');
+  assert.equal(pro.thinking.type,'enabled');
+  assert.equal(pro.safety_check.level,'high');
+  assert.equal(pro.tools.length,0);
+  assert.equal(Object.hasOwn(pro,'title'),false);
+  const flash=makeBody({model:'deepseek-flash',thinking:false,search},titled);
+  assert.equal(flash.tools.length,search?2:1);
+  assert.equal(Object.hasOwn(flash,'title'),titled);
+  assert.equal(flash.safety_check.level,'high');
+ }
+}
+const defaultBody=makeBody({model:null,search:false},true);
+assert.equal(defaultBody.model,'deepseek-flash');
+assert.equal(defaultBody.title.enabled,true);
+console.log("PASS: actual Pro and Flash request parameters, title compatibility and retry preservation");
 assert.throws(()=>patchChatStore(patched));
 console.log("PASS: opt-in references, one-shot snapshot, selection metadata, ordinary chat, immutable history and pinned upstream patch");
 
