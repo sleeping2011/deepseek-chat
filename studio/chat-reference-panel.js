@@ -55,15 +55,29 @@ function refreshArchive(id){
   const task=tasks.find(t=>t.id===id)||tasks[0];archiveSelect.value=task.id;return task;
  }catch(error){resultStatus.textContent="无法读取本地备份："+String(error?.message||error);return null}
 }
-const extractionStatus={streaming:"提取中（检查点）",complete:"提取完成",empty:"无可用内容",truncated:"达到输出上限",interrupted:"提取中断",refused:"接口拒绝",cancelled:"已取消"};
+const extractionStatus={streaming:"提取中（临时检查点）",complete:"提取完成",empty:"无可用内容",truncated:"达到输出上限",interrupted:"提取中断",refused:"接口拒绝",cancelled:"已取消"};
+function renderBackup(slot,saved){
+ const text=saved?.status==="refused"?"":saved?.创作元素||"";
+ slot.output.textContent=text;
+ const length=Array.from(text).length;
+ slot.backupState.textContent=saved?.status==="refused"?"接口明确拒绝，本模块无可用归档":saved?(saved.status==="streaming"?"已写入临时检查点 · ":"已保存 · ")+length+" 字符":"尚未保存";
+ if(saved?.status==="refused"&&saved.receivedCharacters)slot.backupState.textContent+="（先前接收 "+saved.receivedCharacters+" 字符，未作为有效素材）";
+}
+function readArchived(task){
+ try{return archive.read(task.id)}catch{return null}
+}
 function renderTask(task,restored=false){
  if(!task)return;
  displayedId=task.id;
+ const archived=restored?task:readArchived(task);
  for(const [name,slot] of resultSlots){
   const module=task.modules.find(m=>m.模块===name),saved=task.results.find(m=>m.模块===name);
   slot.purpose.textContent=module?module.参考用途+(module.资源说明?"｜"+module.资源说明:""):"";
   slot.state.textContent=saved?((extractionStatus[saved.status]||(saved.创作元素.trim()?"提取完成":"无可用内容"))+" · "+Array.from(saved.创作元素).length+" 字符"):module?(task.status==="extracting"?"等待提取":"未完成"):"未配置";
-  slot.output.textContent=saved?(saved.创作元素||"（本模块无可用输出）"):"";
+  const persisted=archived?.results.find(m=>m.模块===name);
+  renderBackup(slot,saved?.status==="refused"?saved:persisted);
+  if(saved&&saved.status!=="streaming"){slot.live.textContent="";slot.liveBox.hidden=true}
+  if(saved&&saved.status!=="refused"&&saved.创作元素!==persisted?.创作元素){slot.live.textContent=saved.创作元素;slot.liveBox.hidden=false;slot.liveTitle.textContent="尚未持久化的内存结果"}
   slot.state.title=saved?.error||"";
  }
  if(restored)resultStatus.textContent="已恢复本地批次 · "+task.results.filter(r=>r.status!=="streaming").length+"/"+task.modules.length+" 模块结束"+(task.status==="submitted"?"；创作请求曾提交":"；不会自动重新发送");
@@ -71,8 +85,12 @@ function renderTask(task,restored=false){
 archiveSelect.onchange=()=>{if(!busy&&archiveSelect.value){try{renderTask(archive.read(archiveSelect.value),true)}catch(error){resultStatus.textContent=String(error?.message||error)}}};
 for(const [id,name] of root.StudioReferenceConfig.TYPES){
  const box=document.createElement("section"),title=document.createElement("h3"),state=document.createElement("small"),purpose=document.createElement("p"),output=document.createElement("pre");purpose.className="sr-purpose";
+ const backupBox=document.createElement("div"),backupTitle=document.createElement("h4"),backupState=document.createElement("small");
+ backupBox.className="sr-backup-box";backupTitle.textContent="已保存的创作元素";backupState.textContent="尚未保存";backupBox.append(backupTitle,backupState,output);
+ const liveBox=document.createElement("details"),liveTitle=document.createElement("summary"),live=document.createElement("pre");
+ liveBox.className="sr-live-box";liveBox.hidden=true;liveTitle.textContent="AI 实时输出（临时）";liveBox.append(liveTitle,live);
  title.textContent=name;state.textContent="未配置";output.textContent="";
- box.append(title,state,purpose,output);results.querySelector("#sr-result-slots").append(box);resultSlots.set(name,{box,state,purpose,output});
+ box.append(title,state,purpose,backupBox,liveBox);results.querySelector("#sr-result-slots").append(box);resultSlots.set(name,{box,state,purpose,output,backupState,liveBox,liveTitle,live});
 }
 function showResults(show){
  results.hidden=!show;document.body.classList.toggle("studio-extraction-open",show);schedule();
@@ -83,14 +101,16 @@ const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getC
  const slot=resultSlots.get(event.module);
  if(event.type==="start"){
   busy=true;showResults(true);cancel.disabled=false;include.disabled=true;mode.disabled=true;archiveSelect.disabled=true;
+  for(const slot of resultSlots.values()){slot.live.textContent="";slot.liveBox.hidden=true;slot.liveTitle.textContent="AI 实时输出（临时）"}
   refreshArchive(event.task.id);renderTask(event.task);
   resultStatus.textContent="阶段一：逐模块提取（每 500 字符备份）"+(event.warning?"；"+event.warning:"");status.textContent="正在独立提取素材；主指令已固定。";
  }else if(event.type==="module"){
-  slot.state.textContent="正在提取";resultStatus.textContent="正在提取："+event.module;
+  slot.live.textContent="";slot.liveBox.hidden=false;slot.liveTitle.textContent="AI 实时输出（临时）";slot.state.textContent="正在提取";resultStatus.textContent="正在提取："+event.module;
  }else if(event.type==="delta"){
-  slot.output.textContent+=event.text;
+  slot.live.textContent+=event.text;
  }else if(event.type==="checkpoint"){
-  slot.state.textContent="提取中 · "+(event.saved?"已备份 ":"仅内存保留 ")+event.characters+" 字符";
+  slot.state.textContent="提取中 · "+(event.saved?"已写入临时检查点 ":"仅内存保留 ")+event.characters+" 字符";
+  if(event.saved&&event.backup)renderBackup(slot,event.backup);
   if(event.warning)resultStatus.textContent=event.warning;
  }else if(event.type==="done"){
   renderTask(event.task);refreshArchive(event.task.id);resultStatus.textContent=event.module+" "+(extractionStatus[event.status]||"已结束")+" · "+event.task.results.length+"/"+event.task.modules.length+(event.warning?"；"+event.warning:"");
@@ -100,7 +120,7 @@ const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getC
   include.checked=false;renderTask(event.task);resultStatus.textContent="阶段二：已使用本次可用素材提交创作请求，请查看原聊天区"+(event.warning?"；"+event.warning:"");status.textContent="本次可用创作元素及用途已加入消息。";
  }else if(event.type==="failed"||event.type==="cancelled"){
   if(event.task){renderTask(event.task);refreshArchive(event.task.id)}
-  if(slot&&!event.task?.results.some(m=>m.模块===event.module)){slot.state.textContent=event.type==="failed"?"提取失败（未备份）":"已取消（未备份）";slot.output.textContent="";}
+  if(slot&&!event.task?.results.some(m=>m.模块===event.module)){slot.state.textContent=event.type==="failed"?"提取失败（未备份）":"已取消（未备份）";slot.live.textContent="";slot.liveBox.hidden=true;}
   resultStatus.textContent=event.message+(event.warning?"；"+event.warning:"");status.textContent=event.message;
  }else if(event.type==="idle"){
   busy=false;cancel.disabled=true;include.disabled=!configured;mode.disabled=false;archiveSelect.disabled=false;
