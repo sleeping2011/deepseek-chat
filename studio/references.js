@@ -135,9 +135,10 @@ function createBrowserExtractionArchive(root,legacy){
 }
 const CHECKPOINT_SIZE=300;
 function composeExtractedMessage(text,results){
- const usable=results.filter(x=>x.status!=="refused"&&x.创作元素.trim());
+ // A module status is diagnostic metadata, not a filter on saved text.
+ const usable=results.filter(x=>typeof x.创作元素==="string"&&x.创作元素.trim());
  if(!usable.length)return text;
- return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(usable.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，结合可用创作元素完成创作任务。未提取到内容的模块无需强行使用；素材不完整时仅参考已有内容。";
+ return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(usable.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，参考全部已保存的非空创作元素完成创作任务。提取状态仅说明素材的获取情况，不代表应排除该模块的已保存内容。未提取到内容的模块无需强行使用；素材不完整时参考已有内容。";
 }
 function createTwoStageBridge(getConfig,notify,archive){
  let running=null,sequence=0;

@@ -74,7 +74,7 @@ function renderBackup(slot,saved){
  slot.output.textContent=text;
  const length=Array.from(text).length;
  slot.backupState.textContent=saved?(saved.status==="streaming"?"已保存检查点 · ":"已保存 · ")+length+" 字符":"尚未保存";
- if(saved?.status==="refused")slot.backupState.textContent+="（接口拒绝，保留原文但不自动用于正文）";
+ if(saved?.status==="refused")slot.backupState.textContent+="（接口拒绝；已保存的非空内容仍作为正文参考）";
 }
 function renderTask(task,restored=false,persisted=null){
  if(!task)return;

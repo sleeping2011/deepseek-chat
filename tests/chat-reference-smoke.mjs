@@ -236,15 +236,16 @@ assert.equal(await refusals.run(original,async(prompt,signal,emit)=>{
 },message=>{refusedMessage=message;return true}),true);
 assert.equal(archive.read(refusedTask).results[0].创作元素,"provisional".repeat(60));
 assert.equal(archive.read(refusedTask).results[0].status,"refused");
-assert.ok(!refusedMessage.includes("provisional"));
-assert.ok(!refusedMessage.includes("人物底色"));
-assert.equal(refusedMessage,original);
+assert.ok(refusedMessage.includes("provisional".repeat(60)));
+assert.ok(refusedMessage.includes("人物底色"));
+assert.ok(refusedMessage.includes("refused"));
+assert.ok(!refusedMessage.includes("特定事件场景"));
 assert.equal(refusedCalls,2);
 assert.ok(patched.includes("event.delta.stop_reason === 'max_tokens'"));
 assert.ok(patched.includes("event.delta.stop_reason === 'refusal'"));
 assert.ok(patched.includes("draft: prepared, history: originalHistory"));
 assert.ok(patched.includes("studioPrepared?.draft ?? prepareDraftMessage"));
-console.log("PASS: Unicode 300-character checkpoints, interrupted tails, truncation, refusal exclusion and frozen task handoff");
+console.log("PASS: Unicode 300-character checkpoints, interrupted tails, truncation, refusal backup inclusion and frozen task handoff");
 
 const separateEvents=[];
 let separateId,separateMessage,shortCalls=0;
@@ -265,7 +266,7 @@ assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物�
 assert.equal(separateEvents.filter(e=>e.type==="checkpoint"&&e.module==="人物底色").at(-1).backup.创作元素.length,3900);
 assert.equal(archive.read(refusedTask).results[0].创作元素,"provisional".repeat(60));
 assert.equal(archive.read(refusedTask).results[0].receivedCharacters,660);
-console.log("PASS: 4000-character saved result survives shorter normal terminal payload; refused output excluded");
+console.log("PASS: 4000-character saved result survives shorter normal terminal payload; refused backup included");
 
 let retryMessage,settleCreation;
 assert.equal(await separate.retry(separateId,"新的创作指令",(message,settle)=>{retryMessage=message;settleCreation=settle;return true}),true);
@@ -284,3 +285,20 @@ assert.equal(archive.read(retryTask.id).results[0].创作元素.length,4000);
 assert.ok(patched.includes("await onText(event.delta.text)"));
 assert.ok(patched.includes("streamingReply.then(studioPrepared.onSettled"));
 console.log("PASS: reuse durable source with new instruction, unique retry ID, no extraction, actual terminal status, original archive unchanged");
+
+const statuses=["complete","truncated","interrupted","refused","cancelled","streaming","empty"];
+const allSaved=statuses.map((status,i)=>({模块:"模块"+i,参考用途:"用途"+i,创作元素:"已保存素材"+i,status}));
+allSaved.push({模块:"空模块",参考用途:"空用途",创作元素:"  \n",status:"empty"});
+const allMessage=api.composeExtractedMessage(original,allSaved);
+for(const [i,status] of statuses.entries()){
+ assert.ok(allMessage.includes("已保存素材"+i));
+ assert.ok(allMessage.includes("用途"+i));
+}
+assert.ok(!allMessage.includes("空模块"));
+assert.equal(api.composeExtractedMessage(original,[allSaved.at(-1)]),original);
+let retryRefusedMessage;
+assert.equal(await refusals.retry(refusedTask,"新的主指令",m=>{retryRefusedMessage=m;return true}),true);
+assert.ok(retryRefusedMessage.startsWith("新的主指令"));
+assert.ok(retryRefusedMessage.includes("provisional".repeat(60)));
+assert.equal(refusedCalls,2);
+console.log("PASS: every nonempty saved module is included regardless of status, including archived retry; empty material omitted");
