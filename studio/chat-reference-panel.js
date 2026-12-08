@@ -149,9 +149,10 @@ root.StudioChatReferences={
  consume:supplement.consume,
  shouldExtract:()=>!!retryId||(include.checked&&mode.value==="two-stage"),
  isBusy:()=>extraction.isBusy()||!!(root.StudioWorks?.isActive()&&(retryId||(include.checked&&mode.value==="two-stage"))),
- run:(text,extract,commit)=>{
+ run:async(text,extract,commit)=>{
+  root.StudioWorks?.reserve(true);
   const submit=(content,settled,context)=>root.StudioWorks?root.StudioWorks.begin(context,extract,(onText,onDone)=>commit(content,status=>{settled(status);void onDone(status)},onText)):commit(content,settled);
-  return retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit);
+  try{return await (retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit))}finally{root.StudioWorks?.reserve(false)}
  }
 };
 function findComposer(){return Array.from(document.querySelectorAll('textarea,[contenteditable="true"][role="textbox"]')).filter(e=>!panel.contains(e)&&!results.contains(e)&&!e.closest("#studio-work-panel")&&e.getClientRects().length>0&&e.getBoundingClientRect().width>=200).map(e=>e.getBoundingClientRect()).filter(r=>r.top>=0&&r.bottom<=innerHeight+2).sort((a,b)=>b.bottom-a.bottom)[0]||null}

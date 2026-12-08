@@ -47,8 +47,8 @@ function createWorkArchive(indexedDB){
   }
  };
 }
-function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>root.setTimeout(resolve,ms))}={}){
- let work=null,round=null,history=[],active=false,enabled=false,failed=false,queue=Promise.resolve(),requestNext=null;
+function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),getTransport=()=>null}={}){
+ let work=null,round=null,history=[],active=false,enabled=false,failed=false,reserved=false,restoring=false,revision=0,queue=Promise.resolve(),requestNext=null;
  const announce=(message="")=>{try{notify({work:work?copy(work):null,active,enabled,message,storageFailed:failed})}catch(e){console.error(e)}};
  function fail(e){failed=true;enabled=false;announce("作品本地保存失败，已停止后续自动请求："+String(e?.message||e));}
  function save(includeRound=false){
@@ -96,6 +96,9 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
      await checkpoint(points.slice(0,saved).join(""));
     }
    },
+   async skip(){
+    ended=true;round.status="not-sent";work.roundCount--;work.status="paused";await persist(true);
+   },
    async finish(status,resultText){
     if(ended)return;ended=true;
     if(typeof resultText==="string"&&(!output||resultText.startsWith(output)))output=resultText;
@@ -122,6 +125,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
     if(!enabled||failed)break;
     const prompt=composeContinuation(work);
     const current=await startRound();
+    if(!enabled||failed){await current.skip();break}
     let result,status="interrupted";
     try{
      result=await requestNext(prompt,new AbortController().signal,current.onText);
@@ -134,14 +138,27 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
  }
  return {
   isActive:()=>active,
-  setEnabled(value){enabled=!!value&&!failed;announce(enabled?"自动续写已勾选；当前或下一次双阶段创作结束后开始续写":"已取消续写；当前回答结束后不再发送");},
+  reserve(value){reserved=!!value;if(reserved)revision++},
+  setEnabled(value){
+   enabled=!!value&&!failed;
+   if(enabled&&!active&&!reserved&&!restoring&&work){
+    const transport=getTransport();
+    if(!transport){enabled=false;announce("尚未具备续写请求条件，请确认 API Key 和聊天页面已就绪");return}
+    if(work.status==="repeat-stop")work.repeatCount=0;
+    active=true;requestNext=transport;announce("已启用当前作品续写");
+    void loop();return;
+   }
+   announce(enabled?"自动续写已勾选；当前或下一次双阶段创作结束后开始续写":"已取消续写；当前回答结束后不再发送");
+  },
   async restore(){
+   restoring=true;const token=revision;
    try{
     const saved=await archive.latest();
-    if(!saved||active)return;
-    work=saved;const rows=await archive.rounds(work.id);
-    if(active)return;
-    history=rows.filter(r=>r.status!=="streaming").map(r=>r.text);
+    if(!saved||active||token!==revision)return;
+    const rows=await archive.rounds(saved.id);
+    if(active||token!==revision)return;
+    work=saved;
+    history=rows.filter(r=>r.status!=="streaming"&&r.status!=="not-sent").map(r=>r.text);
     const pending=rows.find(r=>r.status==="streaming");
     if(pending){
      round=pending;round.status="interrupted";round.duplicate=history.includes(round.text);
@@ -151,7 +168,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
      await persist(true);
     }
     announce("已恢复最近的本地作品；自动续写默认关闭");
-   }catch(e){fail(e)}
+   }catch(e){fail(e)}finally{restoring=false;announce()}
   },
   async edit(text){
    if(!work)return;
@@ -161,7 +178,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
   },
   async begin(context,extract,launch){
    if(active)return false;
-   active=true;failed=false;requestNext=extract;history=[];round=null;
+   revision++;active=true;failed=false;requestNext=extract;history=[];round=null;
    work={id:context.id,createdAt:Date.now(),updatedAt:Date.now(),mainInstruction:context.mainInstruction,materials:copy(context.results),text:"",roundCount:0,repeatCount:0,status:"ready"};
    announce("准备首次正文创作");
    try{
@@ -184,7 +201,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
 root.StudioContinuous={CHECKPOINT,WINDOW,INSTRUCTION,composeContinuation,createWorkArchive,createContinuousWriter};
 if(typeof document==="undefined"||document.getElementById("studio-work-panel"))return;
 const panel=document.createElement("details");panel.id="studio-work-panel";
-panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每1000字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写只读取最近5万字符。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
+panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每1000字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写只读取最近5万字符。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
 document.body.append(panel);
 const toggle=panel.querySelector("#sw-auto"),area=panel.querySelector("#sw-text"),status=panel.querySelector("#sw-status"),summary=panel.querySelector("#sw-summary");
 let lastId="",editing=false;
@@ -202,8 +219,8 @@ const writer=createContinuousWriter(createWorkArchive(root.indexedDB),e=>{
   summary.textContent=count(e.work.text).toLocaleString()+" 字符 · 第"+e.work.roundCount+"轮 · 重复 "+e.work.repeatCount+"/3"+(e.active?" · 进行中":"");
  }
  if(e.message)status.textContent=e.message;
-});
-area.disabled=true;
+},{getTransport:()=>root.StudioWorkTransport?.()||null});
+area.disabled=true;toggle.disabled=true;
 toggle.onchange=()=>writer.setEnabled(toggle.checked);
 area.oninput=()=>{editing=true;void writer.edit(area.value);editing=false};
 root.StudioWorks=writer;

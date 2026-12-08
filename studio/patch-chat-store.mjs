@@ -31,32 +31,7 @@ export function patchChatStore(source){
     if (!apiKey || get().activeId !== targetSessionId) return false
     const originalSession = targetSessionId === null ? undefined : getSession(targetSessionId)
     const originalHistory = originalSession ? getVisibleMessages(originalSession).slice() : []
-    void studio.run(text, async (prompt, signal, onText) => {
-      if (useSettings.getState().apiKey !== apiKey || get().importingHistory) throw Error('Creative Studio: API key or history state changed')
-      let output = ''
-      for await (const event of streamMessage(apiKey, {
-        model: 'deepseek-v4-pro',
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: prompt }],
-        thinking: { type: 'enabled' },
-        safety_check: SAFETY_CHECK,
-        tools: [],
-      }, signal)) {
-        if (event.type === 'content_block_start' && event.content_block.type === 'text') {
-          output += event.content_block.text
-          await onText(event.content_block.text)
-        } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          output += event.delta.text
-          await onText(event.delta.text)
-        } else if (event.type === 'message_delta') {
-          if (event.delta.stop_reason === 'refusal') return { text: '', status: 'refused' }
-          if (event.delta.stop_reason === 'end_turn') return { text: output, status: 'complete' }
-          if (event.delta.stop_reason === 'max_tokens') return { text: output, status: 'truncated' }
-          return { text: output, status: 'interrupted' }
-        }
-      }
-      return { text: output, status: 'interrupted' }
-    }, (content, onSettled, onText) => {
+    void studio.run(text, studioIndependentRequest(apiKey), (content, onSettled, onText) => {
       if (get().importingHistory || useSettings.getState().apiKey !== apiKey) return false
       return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled, onText })
     })
@@ -84,7 +59,40 @@ export function patchChatStore(source){
   if (studioPrepared?.onSettled) {
     void streamingReply.then(studioPrepared.onSettled, () => studioPrepared.onSettled?.('failed'))
   }`);
- let patched=source.slice(0,a)+send+source.slice(b);
+ let patched=source.slice(0,a)+`const studioIndependentRequest = (apiKey: string) => async (prompt: string, signal: AbortSignal, onText: (part: string) => Promise<void>) => {
+      if (useSettings.getState().apiKey !== apiKey || get().importingHistory) throw Error('Creative Studio: API key or history state changed')
+      let output = ''
+      for await (const event of streamMessage(apiKey, {
+        model: 'deepseek-v4-pro',
+        system: SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: prompt }],
+        thinking: { type: 'enabled' },
+        safety_check: SAFETY_CHECK,
+        tools: [],
+      }, signal)) {
+        if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+          output += event.content_block.text
+          await onText(event.content_block.text)
+        } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          output += event.delta.text
+          await onText(event.delta.text)
+        } else if (event.type === 'message_delta') {
+          if (event.delta.stop_reason === 'refusal') return { text: '', status: 'refused' }
+          if (event.delta.stop_reason === 'end_turn') return { text: output, status: 'complete' }
+          if (event.delta.stop_reason === 'max_tokens') return { text: output, status: 'truncated' }
+          return { text: output, status: 'interrupted' }
+        }
+      }
+      return { text: output, status: 'interrupted' }
+    }
+Object.assign(globalThis, {
+  StudioWorkTransport: () => {
+    const apiKey = useSettings.getState().apiKey
+    return apiKey && get().ready && !get().importingHistory ? studioIndependentRequest(apiKey) : null
+  }
+})
+
+`+send+source.slice(b);
  const replaceOnce=(from,to)=>{if(patched.split(from).length!==2)throw Error("Unexpected upstream request anchor: "+from);patched=patched.replace(from,to)};
  // Pro does not support Flash-only search, link reading or server-generated titles.
  replaceOnce("  if (!getSession(sessionId)?.title) {\n    titleRequests.add(controller)\n  }", "  if (initial.model !== 'deepseek-v4-pro' && !getSession(sessionId)?.title) {\n    titleRequests.add(controller)\n  }");
