@@ -302,3 +302,10 @@ assert.ok(retryRefusedMessage.startsWith("新的主指令"));
 assert.ok(retryRefusedMessage.includes("provisional".repeat(60)));
 assert.equal(refusedCalls,2);
 console.log("PASS: every nonempty saved module is included regardless of status, including archived retry; empty material omitted");
+
+assert.ok(patched.includes("if (!editMessage(sessionId, latestQuestion.id, content, {"));
+assert.ok(patched.includes("studioEdit?.onBound({sessionId, messageId: question.id})"));
+assert.ok(patched.includes("studioEdit?.onText"));
+assert.ok(patched.includes("studioPrepared?.onBound?.({sessionId, messageId: question.id})"));
+assert.ok(patched.includes("return 'input-limit'"));
+console.log("PASS: native pencil edit path reused, bound message versions, Pro streaming and context-length stop");

@@ -10,7 +10,7 @@ export function patchChatStore(source){
  if(b<a)throw Error("Unexpected upstream sender boundary");
  let send=source.slice(a,b);
  const replace=(from,to)=>{if(send.split(from).length!==2)throw Error("Unexpected upstream anchor: "+from);send=send.replace(from,to)};
- replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[]; onSettled?: (status: string) => void; onText?: (part: string) => Promise<void> }): boolean => {");
+ replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[]; onSettled?: (status: string) => void; onText?: (part: string) => Promise<void>; onBound?: (binding: {sessionId: string; messageId: string}) => void }): boolean => {");
  replace("  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)", "  const prepared = studioPrepared?.draft ?? prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)");
  replace("  const { text, files } = prepared",`  const { text, files } = prepared
   const studio = (globalThis as typeof globalThis & {
@@ -21,7 +21,7 @@ export function patchChatStore(source){
       run?: (
         text: string,
         extract: (prompt: string, signal: AbortSignal, onText: (part: string) => Promise<void>) => Promise<string | { text: string; status: string }>,
-        commit: (content: string, onSettled?: (status: string) => void, onText?: (part: string) => Promise<void>) => boolean
+        commit: (content: string, onSettled?: (status: string) => void, onText?: (part: string) => Promise<void>, onBound?: (binding: {sessionId: string; messageId: string}) => void) => boolean
       ) => Promise<boolean>
     }
   }).StudioChatReferences`);
@@ -31,9 +31,9 @@ export function patchChatStore(source){
     if (!apiKey || get().activeId !== targetSessionId) return false
     const originalSession = targetSessionId === null ? undefined : getSession(targetSessionId)
     const originalHistory = originalSession ? getVisibleMessages(originalSession).slice() : []
-    void studio.run(text, studioIndependentRequest(apiKey), (content, onSettled, onText) => {
+    void studio.run(text, studioIndependentRequest(apiKey), (content, onSettled, onText, onBound) => {
       if (get().importingHistory || useSettings.getState().apiKey !== apiKey) return false
-      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled, onText })
+      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled, onText, onBound })
     })
     return false
   }
@@ -55,7 +55,8 @@ export function patchChatStore(source){
     reply.thinking = true
     reply.search = false
   }`);
- replace("  void streamReply(sessionId, reply, { history, question })",`  const streamingReply = streamReply(sessionId, reply, { history, question }, studioPrepared?.onText)
+ replace("  void streamReply(sessionId, reply, { history, question })",`  studioPrepared?.onBound?.({sessionId, messageId: question.id})
+  const streamingReply = streamReply(sessionId, reply, { history, question }, studioPrepared?.onText)
   if (studioPrepared?.onSettled) {
     void streamingReply.then(studioPrepared.onSettled, () => studioPrepared.onSettled?.('failed'))
   }`);
@@ -85,11 +86,28 @@ export function patchChatStore(source){
       }
       return { text: output, status: 'interrupted' }
     }
+type StudioWorkBinding = {sessionId: string; messageId: string}
+type StudioWorkEdit = {
+  onText: (part: string) => Promise<void>
+  onSettled: (status: string) => void
+  onBound: (binding: StudioWorkBinding) => void
+}
 Object.assign(globalThis, {
-  StudioWorkTransport: () => {
-    const apiKey = useSettings.getState().apiKey
-    return apiKey && get().ready && !get().importingHistory ? studioIndependentRequest(apiKey) : null
-  }
+  StudioWorkTransport: (binding: StudioWorkBinding | null, content: string, onText: StudioWorkEdit['onText'], onBound: StudioWorkEdit['onBound'], original: string) => new Promise<{status: string}>(resolve => {
+    const unavailable = () => resolve({status: 'unavailable'})
+    const sessionId = binding?.sessionId ?? get().activeId
+    if (!sessionId || get().activeId !== sessionId || !get().ready || get().importingHistory || !useSettings.getState().apiKey) return unavailable()
+    const session = getSession(sessionId)
+    if (!session || getStreamController(sessionId)) return unavailable()
+    const path = getVisibleMessages(session)
+    const latestQuestion = path.at(-2)
+    // Old archives may not contain the native binding. Reattach only if the
+    // currently visible original question matches byte-for-byte.
+    if (latestQuestion?.role !== 'user' || (binding ? latestQuestion.id !== binding.messageId : latestQuestion.content !== original)) return unavailable()
+    if (!editMessage(sessionId, latestQuestion.id, content, {
+      onText, onBound, onSettled: status => resolve({status}),
+    })) return unavailable()
+  })
 })
 
 `+send+source.slice(b);
@@ -104,13 +122,26 @@ Object.assign(globalThis, {
  replaceOnce("            messages,\n            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },", "            messages: initial.model === 'deepseek-v4-pro'\n              ? messages.filter(message => message.role !== 'latest_reminder').map(message =>\n                  message.role === 'assistant'\n                    ? { ...message, content: message.content.filter(block => block.type === 'text' || block.type === 'thinking') }\n                    : message)\n              : messages,\n            thinking: { type: initial.thinking ? 'enabled' : 'disabled' },");
  // Retry an existing Pro answer using its original model and extracted user message.
  replaceOnce("  const history = path.slice(0, index - 1)\n  const reply = createReply()", "  const history = path.slice(0, index - 1)\n  const reply = createReply()\n  if (path[index]?.role === 'assistant' && path[index].model === 'deepseek-v4-pro') {\n    reply.model = 'deepseek-v4-pro'\n    reply.thinking = path[index].thinking ?? true\n    reply.search = false\n  }");
- replaceOnce("    persist(sessionId)\n  }\n}", "    persist(sessionId)\n  }\n  return reply.status === 'done'\n    ? reply.stopReason === 'end_turn' ? 'complete' : reply.stopReason === 'max_tokens' ? 'truncated' : reply.stopReason === 'refusal' ? 'refused' : 'interrupted'\n    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n}");
+ replaceOnce("    persist(sessionId)\n  }\n}", "    persist(sessionId)\n  }\n  if (studioText && reply.status === 'error') {\n    const error = reply.error\n    const checker = (globalThis as typeof globalThis & { StudioContinuous?: {isLengthLimit: (error: {status?: number; message: string}) => boolean} }).StudioContinuous?.isLengthLimit\n    if (checker?.({status: error?.status, message: [error?.message, error?.localMessage].filter(Boolean).join(' ')})) return 'input-limit'\n  }\n  return reply.status === 'done'\n    ? reply.stopReason === 'end_turn' ? 'complete' : reply.stopReason === 'max_tokens' ? 'truncated' : reply.stopReason === 'refusal' ? 'refused' : 'interrupted'\n    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n}");
  replaceOnce("const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {","const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request, studioText?: (part: string) => Promise<void>) => {");
  replaceOnce("          reply = applyEvent(reply, event, Date.now(), blockIndexes)",`          reply = applyEvent(reply, event, Date.now(), blockIndexes)
           if (studioText) {
             if (event.type === 'content_block_start' && event.content_block.type === 'text') await studioText(event.content_block.text)
             else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') await studioText(event.delta.text)
           }`);
+ // Automatic continuation invokes the exact same editMessage entry point as the pencil UI.
+ const editStart="export const editMessage = (sessionId: string, messageId: string, content: string): boolean => {";
+ const editEnd="export const selectMessageVersion";
+ const ea=patched.indexOf(editStart),eb=patched.indexOf(editEnd,ea);
+ if(ea<0||eb<0)throw Error("Unexpected native editMessage boundary");
+ let edit=patched.slice(ea,eb);
+ const er=(from,to)=>{if(edit.split(from).length!==2)throw Error("Unexpected editMessage anchor: "+from);edit=edit.replace(from,to)};
+ er(editStart,"export const editMessage = (sessionId: string, messageId: string, content: string, studioEdit?: StudioWorkEdit): boolean => {");
+ er("  const reply = createReply()", "  const reply = createReply()\\n  if (studioEdit) {\\n    reply.model = 'deepseek-v4-pro'\\n    reply.thinking = true\\n    reply.search = false\\n  }".replaceAll("\\n","\n"));
+ er("  void streamReply(sessionId, reply, { history: path.slice(0, index), question })",`  studioEdit?.onBound({sessionId, messageId: question.id})
+  const streamingReply = streamReply(sessionId, reply, { history: path.slice(0, index), question }, studioEdit?.onText)
+  if (studioEdit) void streamingReply.then(studioEdit.onSettled, () => studioEdit.onSettled('failed'))`);
+ patched=patched.slice(0,ea)+edit+patched.slice(eb);
  return patched;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){

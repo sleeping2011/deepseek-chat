@@ -1,15 +1,29 @@
 /* Durable continuous creation. No model calls for storage or duplicate detection. */
 (function(root){
 "use strict";
-const CHECKPOINT=1000,WINDOW=50000;
-const INSTRUCTION="请将创作作品暂存区中的全部正文视为已经完成的作品内容。在遵循原始创作主指令及各项创作元素参考用途的基础上，紧接已经完成的正文，继续创作接下来的3章内容。";
+const CHECKPOINT=500;
+const INSTRUCTION="请遵循创作主指令及各项创作元素参考用途，紧接已经完成的正文，继续创作接下来的3章内容。";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const chars=x=>Array.from(x);
 const count=x=>chars(x).length;
+function baseMessage(work){
+ if(typeof work.baseMessage==="string")return work.baseMessage;
+ if(root.StudioReferenceConfig)return root.StudioReferenceConfig.composeExtractedMessage(work.mainInstruction,work.materials);
+ const materials=work.materials.filter(r=>typeof r.创作元素==="string"&&r.创作元素.trim());
+ return work.mainInstruction+(materials.length?"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(materials,null,2)+"\n【创作元素结束】":"");
+}
 function composeContinuation(work){
- const body=chars(work.text).slice(-WINDOW).join("");
- const materials=work.materials.filter(r=>typeof r.创作元素==="string"&&r.创作元素.trim()).map(r=>({模块:r.模块,参考用途:r.参考用途,...(r.资源说明?{资源说明:r.资源说明}:{}),创作元素:r.创作元素}));
- return "【原始创作主指令】\n"+work.mainInstruction+"\n【创作元素及参考用途】\n"+JSON.stringify(materials,null,2)+"\n【创作作品暂存区正文"+(count(work.text)>WINDOW?"（最近50000字符）":"")+"】\n"+body+"\n【正文结束】\n\n"+INSTRUCTION;
+ // Rebuild from the frozen original, not the previous edited version. A paragraph
+ // is a nonempty line (with its original following line breaks retained).
+ const main=work.mainInstruction,original=baseMessage(work);
+ const first=main.match(/^[^\r\n]*/)[0];
+ if(!original.startsWith(main))throw Error("原始创作指令与初始消息不匹配");
+ const replacement=INSTRUCTION+main.slice(first.length);
+ return replacement+original.slice(main.length)+"\n\n【创作作品暂存区正文】\n"+work.text+"\n【正文结束】";
+}
+function isLengthLimit(error){
+ const message=String(error?.message||error||"");
+ return error?.status===413||/context[_ -]?length|context window|maximum context|(?:input|prompt|request|message).{0,60}(?:too long|too large|exceed|length limit|maximum length)|too many (?:input )?tokens|(?:maximum|max).{0,40}(?:input|context).{0,30}tokens|上下文.{0,30}(?:超|限|过长)|(?:输入|提问|请求|消息).{0,30}(?:过长|超出|超过|字数限制)/i.test(message);
 }
 function createWorkArchive(indexedDB){
  const open=new Promise((resolve,reject)=>{
@@ -59,6 +73,10 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
  }
  async function persist(includeRound=false){
   try{await save(includeRound);return true}catch(e){fail(e);return false}
+ }
+ function bind(value){
+  if(!value||typeof value.sessionId!=="string"||typeof value.messageId!=="string")return;
+  work.binding=copy(value);void persist();
  }
  function appendThrough(text){
   const length=count(text);
@@ -112,7 +130,9 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
     work.status=status;
     await checkpoint(output,true);
     history.push(output);
-    if(work.repeatCount>=3){enabled=false;work.status="repeat-stop";await persist();announce("连续3次相同回答，已停止自动续写");}
+    if(status==="input-limit"||status==="unavailable"){
+     enabled=false;await persist();announce(status==="input-limit"?"提问长度或模型上下文超限，已停止续写，全部正文保留":"无法编辑原创作消息，请打开对应会话并确认原问题版本仍可见；已停止续写");
+    }else if(work.repeatCount>=3){enabled=false;work.status="repeat-stop";await persist();announce("连续3次相同回答，已停止自动续写");}
     else if(!failed)announce(duplicate?"重复回答已独立备份，未追加正文":"第 "+round.number+" 轮已保存");
    }
   };
@@ -128,13 +148,13 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
     if(!enabled||failed){await current.skip();break}
     let result,status="interrupted";
     try{
-     result=await requestNext(prompt,new AbortController().signal,current.onText);
+     result=await requestNext(prompt,new AbortController().signal,current.onText,work.binding||null,bind,baseMessage(work));
      status=typeof result==="string"?"complete":result?.status||"interrupted";
-    }catch(e){status="interrupted"}
+    }catch(e){status=isLengthLimit(e)?"input-limit":"interrupted"}
     await current.finish(status,typeof result==="string"?result:result?.text);
    }
   }catch(e){fail(e)}
-  finally{active=false;requestNext=null;announce(failed?"备份异常，自动续写已停止":work?.status==="repeat-stop"?"连续3次相同回答，已停止":"当前回答已保存，不再发起下一轮");}
+  finally{active=false;requestNext=null;announce(failed?"备份异常，自动续写已停止":work?.status==="repeat-stop"?"连续3次相同回答，已停止":work?.status==="input-limit"?"提问长度或模型上下文超限，已停止续写":work?.status==="unavailable"?"无法编辑原创作消息，已停止续写":"当前回答已保存，不再发起下一轮");}
  }
  return {
   isActive:()=>active,
@@ -179,7 +199,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
   async begin(context,extract,launch){
    if(active)return false;
    revision++;active=true;failed=false;requestNext=extract;history=[];round=null;
-   work={id:context.id,createdAt:Date.now(),updatedAt:Date.now(),mainInstruction:context.mainInstruction,materials:copy(context.results),text:"",roundCount:0,repeatCount:0,status:"ready"};
+   work={id:context.id,createdAt:Date.now(),updatedAt:Date.now(),mainInstruction:context.mainInstruction,materials:copy(context.results),...(typeof context.baseMessage==="string"?{baseMessage:context.baseMessage}:{}),text:"",roundCount:0,repeatCount:0,status:"ready"};
    announce("准备首次正文创作");
    try{
     if(!await persist())throw Error("无法保存作品任务");
@@ -189,7 +209,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
      if(settled)return;settled=true;
      try{await first.finish(status);await loop()}catch(e){fail(e);active=false;announce()}
     };
-    if(!launch(first.onText,onDone)){
+    if(!launch(first.onText,onDone,bind)){
      enabled=false;
      await onDone("failed");return false;
     }
@@ -198,10 +218,10 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
   }
  };
 }
-root.StudioContinuous={CHECKPOINT,WINDOW,INSTRUCTION,composeContinuation,createWorkArchive,createContinuousWriter};
+root.StudioContinuous={CHECKPOINT,INSTRUCTION,composeContinuation,isLengthLimit,createWorkArchive,createContinuousWriter};
 if(typeof document==="undefined"||document.getElementById("studio-work-panel"))return;
 const panel=document.createElement("details");panel.id="studio-work-panel";
-panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每1000字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写只读取最近5万字符。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
+panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每500字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写通过原生编辑消息功能提交完整正文，不截取前文；提问或上下文超限时停止。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
 document.body.append(panel);
 const toggle=panel.querySelector("#sw-auto"),area=panel.querySelector("#sw-text"),status=panel.querySelector("#sw-status"),summary=panel.querySelector("#sw-summary");
 let lastId="",editing=false;
@@ -219,7 +239,7 @@ const writer=createContinuousWriter(createWorkArchive(root.indexedDB),e=>{
   summary.textContent=count(e.work.text).toLocaleString()+" 字符 · 第"+e.work.roundCount+"轮 · 重复 "+e.work.repeatCount+"/3"+(e.active?" · 进行中":"");
  }
  if(e.message)status.textContent=e.message;
-},{getTransport:()=>root.StudioWorkTransport?.()||null});
+},{getTransport:()=>typeof root.StudioWorkTransport==="function"?(prompt,signal,emit,binding,onBound,original)=>root.StudioWorkTransport(binding,prompt,emit,onBound,original):null});
 area.disabled=true;toggle.disabled=true;
 toggle.onchange=()=>writer.setEnabled(toggle.checked);
 area.oninput=()=>{editing=true;void writer.edit(area.value);editing=false};

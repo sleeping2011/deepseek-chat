@@ -67,7 +67,7 @@ async function refreshArchive(id){
   const task=tasks.find(t=>t.id===id)||tasks[0];archiveSelect.value=task.id;return task;
  }catch(error){resultStatus.textContent="无法读取本地备份："+String(error?.message||error);return null}
 }
-const creationStatus={complete:"正文完成",truncated:"正文达到输出上限",interrupted:"正文中断",failed:"正文失败",refused:"正文请求被拒绝",cancelled:"正文已停止"};
+const creationStatus={complete:"正文完成",truncated:"正文达到输出上限",interrupted:"正文中断",failed:"正文失败",refused:"正文请求被拒绝",cancelled:"正文已停止","input-limit":"提问长度或上下文超限"};
 const extractionStatus={streaming:"提取中（临时检查点）",complete:"提取完成",empty:"无可用内容",truncated:"达到输出上限",interrupted:"提取中断",refused:"接口拒绝",cancelled:"已取消"};
 function renderBackup(slot,saved){
  const text=saved?.创作元素||"";
@@ -151,7 +151,7 @@ root.StudioChatReferences={
  isBusy:()=>extraction.isBusy()||!!(root.StudioWorks?.isActive()&&(retryId||(include.checked&&mode.value==="two-stage"))),
  run:async(text,extract,commit)=>{
   root.StudioWorks?.reserve(true);
-  const submit=(content,settled,context)=>root.StudioWorks?root.StudioWorks.begin(context,extract,(onText,onDone)=>commit(content,status=>{settled(status);void onDone(status)},onText)):commit(content,settled);
+  const submit=(content,settled,context)=>root.StudioWorks?root.StudioWorks.begin({...context,baseMessage:content},(prompt,signal,emit,binding,onBound,original)=>root.StudioWorkTransport?root.StudioWorkTransport(binding,prompt,emit,onBound,original):Promise.resolve({status:"unavailable"}),(onText,onDone,onBound)=>commit(content,status=>{settled(status);void onDone(status)},onText,onBound)):commit(content,settled);
   try{return await (retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit))}finally{root.StudioWorks?.reserve(false)}
  }
 };
