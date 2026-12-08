@@ -28,12 +28,13 @@ COPY studio /checks/studio
 COPY tests /checks/tests
 RUN node /checks/tests/library-smoke.mjs \
  && node /checks/tests/chat-reference-smoke.mjs /app/src/services/chat/store.ts \
+ && node /checks/tests/continuous-work-smoke.mjs \
  && node /checks/studio/patch-chat-store.mjs /app/src/services/chat/store.ts
 RUN pnpm install --frozen-lockfile \
  && pnpm build
 COPY studio/chat-link.js /tmp/chat-link.js
 RUN cp /tmp/chat-link.js /app/dist/studio-link.js \
- && sed -i 's#</body>#<link rel="stylesheet" href="/studio/chat-reference-panel.css"><script defer src="/studio-link.js"></script><script defer src="/studio/references.js"></script><script defer src="/studio/chat-reference-panel.js"></script></body>#' /app/dist/index.html \
+ && sed -i 's#</body>#<link rel="stylesheet" href="/studio/chat-reference-panel.css"><script defer src="/studio-link.js"></script><script defer src="/studio/references.js"></script><script defer src="/studio/continuous-work.js"></script><script defer src="/studio/chat-reference-panel.js"></script></body>#' /app/dist/index.html \
  && grep -q studio-link.js /app/dist/index.html \
  && grep -q chat-reference-panel.js /app/dist/index.html
 

@@ -148,10 +148,13 @@ cancel.onclick=()=>extraction.cancel();
 root.StudioChatReferences={
  consume:supplement.consume,
  shouldExtract:()=>!!retryId||(include.checked&&mode.value==="two-stage"),
- isBusy:extraction.isBusy,
- run:(text,extract,commit)=>retryId?extraction.retry(retryId,text,commit):extraction.run(text,extract,commit)
+ isBusy:()=>extraction.isBusy()||!!(root.StudioWorks?.isActive()&&(retryId||(include.checked&&mode.value==="two-stage"))),
+ run:(text,extract,commit)=>{
+  const submit=(content,settled,context)=>root.StudioWorks?root.StudioWorks.begin(context,extract,(onText,onDone)=>commit(content,status=>{settled(status);void onDone(status)},onText)):commit(content,settled);
+  return retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit);
+ }
 };
-function findComposer(){return Array.from(document.querySelectorAll('textarea,[contenteditable="true"][role="textbox"]')).filter(e=>!panel.contains(e)&&!results.contains(e)&&e.getClientRects().length>0&&e.getBoundingClientRect().width>=200).map(e=>e.getBoundingClientRect()).filter(r=>r.top>=0&&r.bottom<=innerHeight+2).sort((a,b)=>b.bottom-a.bottom)[0]||null}
+function findComposer(){return Array.from(document.querySelectorAll('textarea,[contenteditable="true"][role="textbox"]')).filter(e=>!panel.contains(e)&&!results.contains(e)&&!e.closest("#studio-work-panel")&&e.getClientRects().length>0&&e.getBoundingClientRect().width>=200).map(e=>e.getBoundingClientRect()).filter(r=>r.top>=0&&r.bottom<=innerHeight+2).sort((a,b)=>b.bottom-a.bottom)[0]||null}
 let pending=false;
 function layout(){pending=false;const p=position(findComposer(),innerWidth,innerHeight);Object.assign(panel.style,{width:p.width+"px",left:p.left+"px",top:p.top===null?"auto":p.top+"px",bottom:p.bottom===null?"auto":p.bottom+"px",maxHeight:p.maxHeight+"px"})}
 function schedule(){if(!pending){pending=true;requestAnimationFrame(layout)}}

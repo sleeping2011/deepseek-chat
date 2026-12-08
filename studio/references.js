@@ -173,7 +173,7 @@ function createTwoStageBridge(getConfig,notify,archive){
     terminal=status;
     if(submitted)void settle(status);
    };
-   if(!commit(composeExtractedMessage(text,results),onSettled))throw Error("素材已保留，但第二阶段未提交。请检查会话或鉴权状态。");
+   if(!await commit(composeExtractedMessage(text,results),onSettled,{id:task.id,mainInstruction:text,results:copySnapshot(results)}))throw Error("素材已保留，但第二阶段未提交。请检查会话或鉴权状态。");
    await persist({...task,status:"submitted",creationSubmittedAt:Date.now()});
    event("submitted");submitted=true;
    if(terminal!==null)await settle(terminal);

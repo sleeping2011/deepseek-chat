@@ -10,7 +10,7 @@ export function patchChatStore(source){
  if(b<a)throw Error("Unexpected upstream sender boundary");
  let send=source.slice(a,b);
  const replace=(from,to)=>{if(send.split(from).length!==2)throw Error("Unexpected upstream anchor: "+from);send=send.replace(from,to)};
- replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[]; onSettled?: (status: string) => void }): boolean => {");
+ replace(start,"export const sendMessage = (targetSessionId: string | null, studioPrepared?: { content: string; draft: NonNullable<ReturnType<typeof prepareDraftMessage>>; history: Message[]; onSettled?: (status: string) => void; onText?: (part: string) => Promise<void> }): boolean => {");
  replace("  const prepared = prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)", "  const prepared = studioPrepared?.draft ?? prepareDraftMessage(getDraft(targetSessionId), useUploads.getState().tasks)");
  replace("  const { text, files } = prepared",`  const { text, files } = prepared
   const studio = (globalThis as typeof globalThis & {
@@ -21,7 +21,7 @@ export function patchChatStore(source){
       run?: (
         text: string,
         extract: (prompt: string, signal: AbortSignal, onText: (part: string) => Promise<void>) => Promise<string | { text: string; status: string }>,
-        commit: (content: string, onSettled?: (status: string) => void) => boolean
+        commit: (content: string, onSettled?: (status: string) => void, onText?: (part: string) => Promise<void>) => boolean
       ) => Promise<boolean>
     }
   }).StudioChatReferences`);
@@ -32,6 +32,7 @@ export function patchChatStore(source){
     const originalSession = targetSessionId === null ? undefined : getSession(targetSessionId)
     const originalHistory = originalSession ? getVisibleMessages(originalSession).slice() : []
     void studio.run(text, async (prompt, signal, onText) => {
+      if (useSettings.getState().apiKey !== apiKey || get().importingHistory) throw Error('Creative Studio: API key or history state changed')
       let output = ''
       for await (const event of streamMessage(apiKey, {
         model: 'deepseek-v4-pro',
@@ -55,9 +56,9 @@ export function patchChatStore(source){
         }
       }
       return { text: output, status: 'interrupted' }
-    }, (content, onSettled) => {
+    }, (content, onSettled, onText) => {
       if (get().importingHistory || useSettings.getState().apiKey !== apiKey) return false
-      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled })
+      return sendMessage(targetSessionId, { content, draft: prepared, history: originalHistory, onSettled, onText })
     })
     return false
   }
@@ -79,7 +80,7 @@ export function patchChatStore(source){
     reply.thinking = true
     reply.search = false
   }`);
- replace("  void streamReply(sessionId, reply, { history, question })",`  const streamingReply = streamReply(sessionId, reply, { history, question })
+ replace("  void streamReply(sessionId, reply, { history, question })",`  const streamingReply = streamReply(sessionId, reply, { history, question }, studioPrepared?.onText)
   if (studioPrepared?.onSettled) {
     void streamingReply.then(studioPrepared.onSettled, () => studioPrepared.onSettled?.('failed'))
   }`);
@@ -96,6 +97,12 @@ export function patchChatStore(source){
  // Retry an existing Pro answer using its original model and extracted user message.
  replaceOnce("  const history = path.slice(0, index - 1)\n  const reply = createReply()", "  const history = path.slice(0, index - 1)\n  const reply = createReply()\n  if (path[index]?.role === 'assistant' && path[index].model === 'deepseek-v4-pro') {\n    reply.model = 'deepseek-v4-pro'\n    reply.thinking = path[index].thinking ?? true\n    reply.search = false\n  }");
  replaceOnce("    persist(sessionId)\n  }\n}", "    persist(sessionId)\n  }\n  return reply.status === 'done'\n    ? reply.stopReason === 'end_turn' ? 'complete' : reply.stopReason === 'max_tokens' ? 'truncated' : reply.stopReason === 'refusal' ? 'refused' : 'interrupted'\n    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n}");
+ replaceOnce("const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {","const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request, studioText?: (part: string) => Promise<void>) => {");
+ replaceOnce("          reply = applyEvent(reply, event, Date.now(), blockIndexes)",`          reply = applyEvent(reply, event, Date.now(), blockIndexes)
+          if (studioText) {
+            if (event.type === 'content_block_start' && event.content_block.type === 'text') await studioText(event.content_block.text)
+            else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') await studioText(event.delta.text)
+          }`);
  return patched;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
