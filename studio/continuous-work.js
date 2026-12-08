@@ -1,7 +1,7 @@
 /* Durable continuous creation. No model calls for storage or duplicate detection. */
 (function(root){
 "use strict";
-const CHECKPOINT=500;
+const CHECKPOINT=500,WINDOW=30000;
 const INSTRUCTION="请遵循创作主指令及各项创作元素参考用途，紧接已经完成的正文，继续创作接下来的3章内容。";
 const copy=x=>JSON.parse(JSON.stringify(x));
 const chars=x=>Array.from(x);
@@ -19,7 +19,8 @@ function composeContinuation(work){
  const first=main.match(/^[^\r\n]*/)[0];
  if(!original.startsWith(main))throw Error("原始创作指令与初始消息不匹配");
  const replacement=INSTRUCTION+main.slice(first.length);
- return replacement+original.slice(main.length)+"\n\n【创作作品暂存区正文】\n"+work.text+"\n【正文结束】";
+ const points=chars(work.text),body=points.slice(-WINDOW).join("");
+ return replacement+original.slice(main.length)+"\n\n【创作作品暂存区正文"+(points.length>WINDOW?"（最近30000字符）":"")+"】\n"+body+"\n【正文结束】";
 }
 function isLengthLimit(error){
  const message=String(error?.message||error||"");
@@ -218,10 +219,10 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
   }
  };
 }
-root.StudioContinuous={CHECKPOINT,INSTRUCTION,composeContinuation,isLengthLimit,createWorkArchive,createContinuousWriter};
+root.StudioContinuous={CHECKPOINT,WINDOW,INSTRUCTION,composeContinuation,isLengthLimit,createWorkArchive,createContinuousWriter};
 if(typeof document==="undefined"||document.getElementById("studio-work-panel"))return;
 const panel=document.createElement("details");panel.id="studio-work-panel";
-panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每500字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写通过原生编辑消息功能提交完整正文，不截取前文；提问或上下文超限时停止。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
+panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每500字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写通过原生编辑消息功能提交最近30000字符正文；完整作品仍在本地保存，提问或上下文超限时停止。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
 document.body.append(panel);
 const toggle=panel.querySelector("#sw-auto"),area=panel.querySelector("#sw-text"),status=panel.querySelector("#sw-status"),summary=panel.querySelector("#sw-summary");
 let lastId="",editing=false;
