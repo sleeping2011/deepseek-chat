@@ -43,7 +43,10 @@ const legacyArchive=root.StudioReferenceConfig.createExtractionArchive({
 });
 const archive=root.StudioReferenceConfig.createBrowserExtractionArchive(root,legacyArchive);
 const reuse=results.querySelector("#sr-reuse"),reuseHint=results.querySelector("#sr-reuse-hint");
-let displayedId="",retryId="",archiveRevision=0;
+let displayedId="",retryId="",archiveRevision=0,shownTask=null,editQueue=Promise.resolve();
+const chosen=()=>shownTask?shownTask.results.filter(r=>resultSlots.get(r.模块)?.use.checked&&r.创作元素.trim()).map(r=>({...r})):[];
+function editResult(name,value){if(busy||!shownTask)return;const task=shownTask;const r=task.results.find(r=>r.模块===name);if(!r)return;r.创作元素=value;r.editedAt=Date.now();const snapshot=JSON.parse(JSON.stringify(task));editQueue=editQueue.catch(()=>{}).then(()=>archive.save(snapshot)).catch(e=>{resultStatus.textContent="编辑保存失败："+e.message;throw e});void editQueue.catch(()=>{});}
+function updateUse(){if(chosen().length){mode.value="two-stage";}include.disabled=busy||!configured;}
 function updateReuse(){
  reuse.disabled=busy||!displayedId;
  reuse.textContent=retryId?"取消重新创作":"使用新指令重新创作";
@@ -71,14 +74,16 @@ const creationStatus={complete:"正文完成",truncated:"正文达到输出上�
 const extractionStatus={streaming:"提取中（临时检查点）",complete:"提取完成",empty:"无可用内容",truncated:"达到输出上限",interrupted:"提取中断",refused:"接口拒绝",cancelled:"已取消"};
 function renderBackup(slot,saved){
  const text=saved?.创作元素||"";
- slot.output.textContent=text;
+ if(slot.output.value!==text)slot.output.value=text;
+ slot.output.disabled=busy||!saved||shownTask?.status==="submitted";slot.use.disabled=busy||!saved;
  const length=Array.from(text).length;
  slot.backupState.textContent=saved?(saved.status==="streaming"?"已保存检查点 · ":"已保存 · ")+length+" 字符":"尚未保存";
  if(saved?.status==="refused")slot.backupState.textContent+="（接口拒绝；已保存的非空内容仍作为正文参考）";
 }
 function renderTask(task,restored=false,persisted=null){
  if(!task)return;
- displayedId=task.id;
+ if(displayedId!==task.id)for(const slot of resultSlots.values())slot.use.checked=false;
+ displayedId=task.id;shownTask=JSON.parse(JSON.stringify(restored?task:(persisted||task)));
  const archived=restored?task:persisted;
  for(const [name,slot] of resultSlots){
   const module=task.modules.find(m=>m.模块===name),saved=task.results.find(m=>m.模块===name);
@@ -92,24 +97,24 @@ function renderTask(task,restored=false,persisted=null){
   slot.state.title=saved?.error||"";
  }
  if(restored)resultStatus.textContent="已恢复本地批次 · "+task.results.filter(r=>r.status!=="streaming").length+"/"+task.modules.length+" 模块结束"+(task.status.startsWith("creation-")?"；"+(creationStatus[task.status.slice(9)]||task.status):task.status==="submitted"?"；正文曾提交，未确认最终状态":"；不会自动重新发送");
- updateReuse();
+ updateReuse();updateUse();
 }
 archiveSelect.onchange=async()=>{if(!busy&&archiveSelect.value){disarmRetry();++archiveRevision;const id=archiveSelect.value;try{const task=await archive.read(id);if(!busy&&archiveSelect.value===id)renderTask(task,true)}catch(error){resultStatus.textContent=String(error?.message||error)}}};
 for(const [id,name] of root.StudioReferenceConfig.TYPES){
- const box=document.createElement("section"),title=document.createElement("h3"),state=document.createElement("small"),purpose=document.createElement("p"),output=document.createElement("pre");purpose.className="sr-purpose";
+ const box=document.createElement("section"),title=document.createElement("h3"),state=document.createElement("small"),purpose=document.createElement("p"),output=document.createElement("textarea");purpose.className="sr-purpose";
  const backupBox=document.createElement("div"),backupTitle=document.createElement("h4"),backupState=document.createElement("small");
- backupBox.className="sr-backup-box";backupTitle.textContent="已保存的创作元素";backupState.textContent="尚未保存";backupBox.append(backupTitle,backupState,output);
+ backupBox.className="sr-backup-box";backupTitle.textContent="已保存的创作元素";backupState.textContent="尚未保存";const use=document.createElement("input");use.type="checkbox";use.disabled=true;const useLabel=document.createElement("label");useLabel.append(use," 运用");use.onchange=()=>{disarmRetry();updateUse()};output.rows=8;output.disabled=true;output.oninput=()=>editResult(name,output.value);backupBox.append(backupTitle,backupState,useLabel,output);
  const liveBox=document.createElement("details"),liveTitle=document.createElement("summary"),live=document.createElement("pre");
  liveBox.className="sr-live-box";liveBox.hidden=true;liveTitle.textContent="AI 实时输出（临时）";liveBox.append(liveTitle,live);
  title.textContent=name;state.textContent="未配置";output.textContent="";
- box.append(title,state,purpose,backupBox,liveBox);results.querySelector("#sr-result-slots").append(box);resultSlots.set(name,{box,state,purpose,output,backupState,liveBox,liveTitle,live});
+ box.append(title,state,purpose,backupBox,liveBox);results.querySelector("#sr-result-slots").append(box);resultSlots.set(name,{box,state,purpose,output,use,backupState,liveBox,liveTitle,live});
 }
 function showResults(show){
  results.hidden=!show;document.body.classList.toggle("studio-extraction-open",show);schedule();
 }
 panel.querySelector("#sr-show-results").onclick=async()=>{showResults(true);if(!busy){const task=await refreshArchive(displayedId);if(!busy)renderTask(task,true)}};
 results.querySelector("#sr-results-close").onclick=()=>showResults(false);
-const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getConfig,event=>{
+const extraction=root.StudioReferenceConfig.createTwoStageBridge(()=>include.checked?controller.getConfig():{version:1,instruction:"",references:root.StudioReferenceConfig.defaults()},event=>{
  const slot=resultSlots.get(event.module);
  if(event.type==="start"||event.type==="retry-start"){
   busy=true;showResults(true);cancel.disabled=false;include.disabled=true;mode.disabled=true;archiveSelect.disabled=true;
@@ -139,7 +144,7 @@ const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getC
   if(slot&&!event.task?.results.some(m=>m.模块===event.module)){slot.state.textContent=event.type==="failed"?"提取失败（未备份）":"已取消（未备份）";slot.live.textContent="";slot.liveBox.hidden=true;}
   resultStatus.textContent=event.message+(event.warning?"；"+event.warning:"");status.textContent=event.message;
  }else if(event.type==="idle"){
-  busy=false;cancel.disabled=true;include.disabled=!configured;mode.disabled=false;archiveSelect.disabled=false;updateReuse();void refreshArchive(displayedId);
+  busy=false;for(const [name,slot] of resultSlots){const saved=shownTask?.results.find(r=>r.模块===name);slot.output.disabled=!saved||shownTask?.status==="submitted";slot.use.disabled=!saved;slot.use.checked=false;}cancel.disabled=true;include.disabled=!configured;mode.disabled=false;archiveSelect.disabled=false;updateReuse();void refreshArchive(displayedId);
   if(!configured)include.checked=false;
   heading.textContent=include.checked?"下次聊天已启用":"本地 · 未启用";
  }
@@ -147,12 +152,12 @@ const extraction=root.StudioReferenceConfig.createTwoStageBridge(controller.getC
 cancel.onclick=()=>extraction.cancel();
 root.StudioChatReferences={
  consume:supplement.consume,
- shouldExtract:()=>!!retryId||(include.checked&&mode.value==="two-stage"),
- isBusy:()=>extraction.isBusy()||!!(root.StudioWorks?.isActive()&&(retryId||(include.checked&&mode.value==="two-stage"))),
+ shouldExtract:()=>!!retryId||chosen().length>0||(include.checked&&mode.value==="two-stage"),
+ isBusy:()=>extraction.isBusy()||!!(root.StudioWorks?.isActive()&&(retryId||chosen().length>0||(include.checked&&mode.value==="two-stage"))),
  run:async(text,extract,commit)=>{
   root.StudioWorks?.reserve(true);
   const submit=(content,settled,context)=>root.StudioWorks?root.StudioWorks.begin({...context,baseMessage:content},(prompt,signal,emit,binding,onBound,original)=>root.StudioWorkTransport?root.StudioWorkTransport(binding,prompt,emit,onBound,original):Promise.resolve({status:"unavailable"}),(onText,onDone,onBound)=>commit(content,status=>{settled(status);void onDone(status)},onText,onBound)):commit(content,settled);
-  try{return await (retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit))}finally{root.StudioWorks?.reserve(false)}
+  try{await editQueue;const selected=chosen();return await (retryId?extraction.retry(retryId,text,submit):extraction.run(text,extract,submit,selected))}finally{root.StudioWorks?.reserve(false)}
  }
 };
 function findComposer(){return Array.from(document.querySelectorAll('textarea,[contenteditable="true"][role="textbox"]')).filter(e=>!panel.contains(e)&&!results.contains(e)&&!e.closest("#studio-work-panel")&&e.getClientRects().length>0&&e.getBoundingClientRect().width>=200).map(e=>e.getBoundingClientRect()).filter(r=>r.top>=0&&r.bottom<=innerHeight+2).sort((a,b)=>b.bottom-a.bottom)[0]||null}

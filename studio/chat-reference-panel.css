@@ -48,3 +48,5 @@
 #studio-work-panel p{margin:5px 0;font-size:12px;color:#64748b}
 @media(min-width:1200px){body.studio-extraction-open #studio-work-panel{left:calc((100vw - 348px)/2);max-width:calc(100vw - 380px)}}
 @media(max-width:600px){#studio-work-panel summary span{float:none;display:block;padding-left:16px}#studio-work-panel{max-height:42vh}}
+
+#studio-extraction-results .sr-backup-box textarea{width:100%;box-sizing:border-box;min-height:100px;resize:vertical;font:inherit;white-space:pre-wrap;}

@@ -155,7 +155,7 @@ function createTwoStageBridge(getConfig,notify,archive){
    try{persisted=await store.save(task);warning="";return true}
    catch(error){warning="创作元素备份失败："+String(error?.message||error);return false}
   }
-  const upsert=result=>persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),result]});
+  const upsert=result=>{const prior=task.reused?.find(r=>r.模块===result.模块);return persist({...task,results:[...task.results.filter(r=>r.模块!==result.模块),prior?{...result,创作元素:prior.创作元素+(result.创作元素?"\n\n"+result.创作元素:"")}:result]})};
   async function submit(text,commit,sourceResults=[]){
    await persist({...task,status:"ready"});
    let results=persisted?.results||sourceResults;
@@ -183,7 +183,7 @@ function createTwoStageBridge(getConfig,notify,archive){
  return {
   isBusy:()=>running!==null,
   cancel:()=>running?.abort(),
-  async run(text,extract,commit){
+  async run(text,extract,commit,reused=[]){
    if(running)return false;
    const controller=new AbortController();running=controller;
    const s=session(controller);
@@ -191,8 +191,8 @@ function createTwoStageBridge(getConfig,notify,archive){
    try{
     if(!text.trim())throw Error("请先在聊天框输入主指令。");
     const items=buildReferenceItems(getConfig());
-    if(!items.length)throw Error("请先添加参考材料。");
-    await s.persist({version:1,id:newId(),createdAt:Date.now(),status:"extracting",mainInstruction:text,modules:items.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{})})),results:[]});
+    if(!items.length&&!reused.length)throw Error("请先添加参考材料。");
+    await s.persist({version:1,id:newId(),createdAt:Date.now(),status:"extracting",mainInstruction:text,modules:[...new Map([...reused,...items].map(x=>[x.模块,{模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{})}])).values()],results:copySnapshot(reused),reused:copySnapshot(reused)});
     s.event("start",{modules:items.map(x=>x.模块)});
     for(const item of items){
      controller.signal.throwIfAborted();
