@@ -106,7 +106,7 @@ for(const [id,name] of root.StudioReferenceConfig.TYPES){
  backupBox.className="sr-backup-box";backupTitle.textContent="已保存的创作元素";backupState.textContent="尚未保存";const use=document.createElement("input");use.type="checkbox";use.disabled=true;const useLabel=document.createElement("label");useLabel.append(use," 运用");use.onchange=()=>{disarmRetry();updateUse()};output.rows=8;output.disabled=true;output.oninput=()=>editResult(name,output.value);backupBox.append(backupTitle,backupState,useLabel,output);
  const liveBox=document.createElement("details"),liveTitle=document.createElement("summary"),live=document.createElement("pre");
  liveBox.className="sr-live-box";liveBox.hidden=true;liveTitle.textContent="AI 实时输出（临时）";liveBox.append(liveTitle,live);
- title.textContent=name;state.textContent="未配置";output.textContent="";
+ title.textContent=name;title.title=({"人物底色":"提取所选女角色的初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机，作为新作品人物设定参考。","人物轨迹":"提取所选女角色的发展弧线及4个关键转折、高光或冲击节点，作为新作品人物发展参考。","情节结构":"提炼所选情节的事件场面、意外变化、冲突交互，作为新作品的情节结构参考。","特定事件场景":"仅作最小必要适配修饰，分别嵌入到创作作品中的合适位置","自定义资源":"根据资源说明和主指令使用此项资料。"})[name]||"";state.textContent="未配置";output.textContent="";
  box.append(title,state,purpose,backupBox,liveBox);results.querySelector("#sr-result-slots").append(box);resultSlots.set(name,{box,state,purpose,output,use,backupState,liveBox,liveTitle,live});
 }
 function showResults(show){

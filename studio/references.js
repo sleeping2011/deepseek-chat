@@ -7,7 +7,7 @@ const TYPES=[["character","人物底色","个角色",2],["trajectory","人物轨
 // This catalog is displayed locally; it is never injected into chat requests.
 const RULES=Object.freeze([
  {e:"按指定条件选取 __ 个角色，记录其初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机。",u:"以所选人物特征为参考，形成新作品中等数量角色的初始配置。",choices:[["第","个登场的女角色"],["最令人","的女角色"],["戏份第","多的女角色"],["具有","特征的女角色"],["与主角具有","关系的女角色"],["",""]]},
- {e:"选取 1 个角色的发展弧线，记录 4 个关键转折、高光或冲击节点，形成人物弧线。",u:"以所选人物弧线为参考，设置新作品中相应角色的发展节点。",choices:[["第","个登场的女角色"],["经历","变化的女角色"],["人物发展最","的女角色"],["在第","章发生重要变化的女角色"],["",""]]},
+ {e:"选取指定数量角色的发展弧线，记录 4 个关键转折、高光或冲击节点，形成人物弧线。",u:"以所选人物弧线为参考，设置新作品中相应角色的发展节点。",choices:[["第","个登场的女角色"],["经历","变化的女角色"],["人物发展最","的女角色"],["在第","章发生重要变化的女角色"],["",""]]},
  {e:"按指定条件选取 __ 个普通情节，提炼其事件场面、意外变化、冲突交互。",u:"以提取的情节结构为参考，替换新作品中等数量的背景事件。",choices:[["第","个重要情节"],["最令人","的情节"],["涉及","的情节"],["故事约","字处的情节"],["以","为核心冲突的情节"],["",""]]},
  {e:"选取 __ 个 __ 普通非露骨场景，将完整描写过程作为正文相应段落的参考。",u:"正文出现相应普通事件时，可按顺序参考场景组织与表现方式。",choices:[]}
 ]);
@@ -21,7 +21,7 @@ function validate(value){
  if(count(x.material)>LIMIT)throw Error(base.name+"超过十万字符");
  const choices=RULES[i]?.choices||[];
  const selector=Number.isInteger(x.selector)&&x.selector>=0&&x.selector<choices.length?x.selector:null;
- return {...base,n:i===1?1:x.n,mode:x.mode,location:x.location,custom:x.custom,material:x.material,selector,selectorValue:typeof x.selectorValue==="string"?x.selectorValue:""};
+ return {...base,n:i===1?(x.n??1):x.n,mode:x.mode,location:x.location,custom:x.custom,material:x.material,selector,selectorValue:typeof x.selectorValue==="string"?x.selectorValue:""};
  });
  return {version:1,references:refs,instruction:value.instruction};
 }
@@ -35,7 +35,7 @@ function buildReferenceItems(config){
    "提取所选女角色的初始身份、身份职能、内核底色、性格缺陷、生活兴趣、外貌特征及核心动机，作为新作品人物设定参考。",
    "提取所选女角色的发展弧线及4个关键转折、高光或冲击节点，作为新作品人物发展参考。",
    "提炼所选情节的事件场面、意外变化、冲突交互，作为新作品的情节结构参考。",
-   "参考所选场景的组织和表现方式。",
+   "仅作最小必要适配修饰，分别嵌入到创作作品中的合适位置",
    "根据资源说明和主指令使用此项资料。"
   ];
   const item={模块:s.name,选择方式:s.mode==="random"?"随机":"人为指定",参考用途:guidance[i]};
@@ -44,6 +44,7 @@ function buildReferenceItems(config){
    const pair=rule?.choices[s.selector??0];
    if(pair)item.定位条件=pair[0]+s.selectorValue+pair[1];
   }else if(s.location.trim()){item.指定对象=s.location}
+  if(i===1)item.数量=s.n??1;
   if(s.custom.trim()&&i>=3)item.资源说明=s.custom;
   item.材料=s.material;
   return item;
@@ -138,7 +139,7 @@ function composeExtractedMessage(text,results){
  // A module status is diagnostic metadata, not a filter on saved text.
  const usable=results.filter(x=>typeof x.创作元素==="string"&&x.创作元素.trim());
  if(!usable.length)return text;
- return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(usable.map(x=>({模块:x.模块,参考用途:x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，参考全部已保存的非空创作元素完成创作任务。提取状态仅说明素材的获取情况，不代表应排除该模块的已保存内容。未提取到内容的模块无需强行使用；素材不完整时参考已有内容。";
+ return text+"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(usable.map(x=>({模块:x.模块,参考用途:x.模块==="特定事件场景"?"仅作最小必要适配修饰，分别嵌入到创作作品中的合适位置":x.参考用途,...(x.资源说明?{资源说明:x.资源说明}:{}),创作元素:x.创作元素,...(x.status&&x.status!=="complete"?{提取状态:x.status}:{})})),null,2)+"\n【创作元素结束】\n\n根据主指令及各模块的参考用途，参考全部已保存的非空创作元素完成创作任务。提取状态仅说明素材的获取情况，不代表应排除该模块的已保存内容。未提取到内容的模块无需强行使用；素材不完整时参考已有内容。";
 }
 function createTwoStageBridge(getConfig,notify,archive){
  let running=null,sequence=0;
@@ -291,7 +292,7 @@ for(const [i,s] of state.entries()){
  const randomBox=el("div"),specifiedBox=el("div");randomBox.className=specifiedBox.className="reference-sentence";
  d.append(randomBox,specifiedBox);
  const n=el("input");n.type="number";n.min="1";n.max="100";n.step="1";n.value=s.n??"";n.placeholder="数量";n.className="ref-number";n.setAttribute("aria-label","数量");
- n.onchange=()=>{s.n=i===1?1:n.value===""?null:Math.max(1,Math.min(100,Math.floor(Number(n.value)||1)));n.value=s.n??"";refresh()};
+ n.onchange=()=>{s.n=n.value===""?null:Math.max(1,Math.min(100,Math.floor(Number(n.value)||1)));n.value=s.n??"";refresh()};
  const location=el("input");location.type="text";location.className="ref-location";location.placeholder=i<2?"人物名或特征":i===2?"事件或位置":"指定对象或位置";location.value=s.location;location.setAttribute("aria-label","指定对象或位置");location.oninput=()=>s.location=location.value;
  const rule=RULES[i];let selector=null,selectorValue=null,updateChoice=()=>{};
  function words(parent,t){const span=el("span",t);parent.append(span);return span}
@@ -302,8 +303,8 @@ for(const [i,s] of state.entries()){
  "场景，作为正文相应段落的参考。",
  "的资料。"
  ];
- words(randomBox,i===1?"选取1个":"选取");
- if(i!==1){randomBox.append(n);words(randomBox,"个")}
+ words(randomBox,"选取");
+ if(i===1)labeled(d,"轨迹数量",n);else{randomBox.append(n);words(randomBox,"个")}
  if(rule?.choices.length){
   const group=el("span");group.className="ref-template";const before=words(group,"");
   selectorValue=el("input");selectorValue.className="ref-variable";selectorValue.setAttribute("aria-label","定位句式变量");group.append(selectorValue);const after=words(group,"");

@@ -142,6 +142,14 @@ Object.assign(globalThis, {
   const streamingReply = streamReply(sessionId, reply, { history: path.slice(0, index), question }, studioEdit?.onText)
   if (studioEdit) void streamingReply.then(studioEdit.onSettled, () => studioEdit.onSettled('failed'))`);
  patched=patched.slice(0,ea)+edit+patched.slice(eb);
+ const streamStart="const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request, studioText?: (part: string) => Promise<void>) => {";
+ replaceOnce(streamStart,streamStart+`
+  const recorder = !studioText ? await (globalThis as typeof globalThis & { StudioWorks?: {capture: (binding: StudioWorkBinding, content: string) => Promise<{onText: (part: string) => Promise<void>; finish: (status: string) => Promise<void>} | null>} }).StudioWorks?.capture({sessionId, messageId: request.question.id}, request.question.content) : null
+  if (recorder) studioText = recorder.onText
+ `);
+ replaceOnce("  return reply.status === 'done'\n    ? reply.stopReason", "  const studioStatus = reply.status === 'done'\n    ? reply.stopReason");
+ replaceOnce("    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n}", "    : reply.status === 'stopped' ? 'cancelled' : 'failed'\n  await recorder?.finish(studioStatus)\n  return studioStatus\n}");
+ replaceOnce("if (checker?.({status: error?.status, message: [error?.message, error?.localMessage].filter(Boolean).join(' ')})) return 'input-limit'", "if (checker?.({status: error?.status, message: [error?.message, error?.localMessage].filter(Boolean).join(' ')})) { await recorder?.finish('input-limit'); return 'input-limit' }");
  return patched;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){
