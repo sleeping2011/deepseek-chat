@@ -143,7 +143,7 @@ delete legacy.references[0].selectorValue;
 legacy.references[0].n=2;
 legacy.references[1].n=2;
 assert.equal(reference.validate(legacy).references[0].n,2);
-assert.equal(reference.validate(legacy).references[1].n,1);
+assert.equal(reference.validate(legacy).references[1].n,2);
 console.log("PASS: local guidance catalog, blank counts, locator configuration and legacy compatibility");
 
 function uiNode(tag="div",text=""){
@@ -173,6 +173,10 @@ for(const item of uiSlots){
  assert.equal(sentences[0].hidden,true);
  assert.equal(sentences[1].hidden,false);
 }
+const trajectoryNumber=flatten(uiSlots[1]).find(e=>e.className==="ref-number");
+assert.equal(trajectoryNumber.value,1);
+trajectoryNumber.value="3";trajectoryNumber.onchange();
+assert.equal(trajectoryNumber.value,3);
 const firstSentence=flatten(uiSlots[0]).find(e=>e.className==="reference-sentence");
 const inlineMenu=flatten(firstSentence).find(e=>e.className==="ref-template-menu");
 const inlineVariable=flatten(firstSentence).find(e=>e.className==="ref-variable");
