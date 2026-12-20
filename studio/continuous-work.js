@@ -161,7 +161,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
   isActive:()=>active,
   setRecording(value){recording=!!value},
   async capture(binding,content){
-   if(!recording||active||restoring||reserved)return null;
+   if(!recording||active||restoring||reserved||failed)return null;
    active=true;revision++;
    try{
     if(!work||work.binding?.sessionId!==binding.sessionId){history=[];work={id:"record-"+Date.now()+"-"+Math.random().toString(36).slice(2),createdAt:Date.now(),updatedAt:Date.now(),mainInstruction:content,baseMessage:content,materials:[],text:"",roundCount:0,repeatCount:0,status:"ready"};}
