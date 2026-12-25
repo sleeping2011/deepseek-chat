@@ -88,8 +88,8 @@ assert.equal(works.get("five").roundCount,1);
 console.log("PASS: uncheck during waiting prevents another request");
 
 assert.equal(api.CHECKPOINT,500);
-const exact=api.composeContinuation({mainInstruction:"第一段\n第二段\n第三段",baseMessage:"第一段\n第二段\n第三段\n【原素材】保持原样",materials:[],text:"完整正文"});
-assert.equal(exact,api.INSTRUCTION+"\n第二段\n第三段\n【原素材】保持原样\n\n【创作作品暂存区正文】\n完整正文\n【正文结束】");
+const exact=api.composeContinuation({mainInstruction:"第一段第一行\n第一段第二行\n\n第二段\n第三段",baseMessage:"第一段第一行\n第一段第二行\n\n第二段\n第三段\n【原素材】保持原样",materials:[],text:"完整正文"});
+assert.equal(exact,api.INSTRUCTION+"\n\n第二段\n第三段\n【原素材】保持原样\n\n【创作作品暂存区正文】\n完整正文\n【正文结束】");
 assert.ok(api.isLengthLimit({status:413}));
 assert.ok(api.isLengthLimit({status:400,message:"maximum context length exceeded"}));
 assert.ok(api.isLengthLimit({message:"input is too long"}));
@@ -105,10 +105,18 @@ assert.equal(limitCalls,1);assert.equal(works.get("limit").text,"前文\n\n部�
 console.log("PASS: first paragraph replacement, full original remaining content, native message binding and input-limit stop");
 
 assert.equal(api.WINDOW,30000);
-const sample={mainInstruction:"第一段\n长期要求",baseMessage:"第一段\n长期要求\n素材完整保留",materials:[],text:"甲".repeat(29999)+"🌱"};
+const sample={mainInstruction:"第一段\n\n长期要求",baseMessage:"第一段\n\n长期要求\n素材完整保留",materials:[],text:"甲".repeat(29999)+"🌱"};
 assert.ok(api.composeContinuation(sample).endsWith("【创作作品暂存区正文】\n"+sample.text+"\n【正文结束】"));
 const over={...sample,text:"早期"+sample.text};
-assert.equal(api.composeContinuation(over),api.INSTRUCTION+"\n长期要求\n素材完整保留\n\n【创作作品暂存区正文（最近30000字符）】\n"+sample.text+"\n【正文结束】");
+assert.equal(api.composeContinuation(over),api.INSTRUCTION+"\n\n长期要求\n素材完整保留\n\n【创作作品暂存区正文（最近30000字符）】\n"+sample.text+"\n【正文结束】");
 assert.equal(over.text,"早期"+sample.text);
 assert.ok(api.isLengthLimit({status:400,message:"user input too long, 36432 tokens exceeds max 32768 tokens (request_id: example)"}));
 console.log("PASS: 30000-character boundary, full creative instructions/materials preserved, reported token-limit error recognized");
+
+const extra=api.composeContinuation({mainInstruction:"首行\n次行\n\n保留",materials:[],text:"正文"},"新角色");
+assert.ok(extra.startsWith(api.INSTRUCTION+"\n\n保留"));assert.ok(extra.endsWith("新角色"));assert.ok(!extra.includes("次行"));
+let draftSaved="", seen=[];
+const extraWriter=api.createContinuousWriter(archive,()=>{},{delay:async()=>{},saveRequirement:v=>draftSaved=v});
+extraWriter.setRequirement("一次性任务");extraWriter.setEnabled(true);
+await extraWriter.begin({...context,id:"extra"},async(p,s,emit)=>{seen.push(p);if(seen.length===1){assert.equal(draftSaved,"");extraWriter.setRequirement("再下一轮");}else extraWriter.setEnabled(false);await emit("正文"+seen.length);return {status:"complete"}},(t,d)=>{onDone=d;return true});
+await onDone("complete");assert.ok(seen[0].endsWith("一次性任务"));assert.ok(seen[1].endsWith("再下一轮"));assert.ok(!seen[1].includes("一次性任务"));assert.equal(draftSaved,"");

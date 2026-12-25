@@ -12,15 +12,15 @@ function baseMessage(work){
  const materials=work.materials.filter(r=>typeof r.创作元素==="string"&&r.创作元素.trim());
  return work.mainInstruction+(materials.length?"\n\n【Creative Studio 已提取创作元素】\n"+JSON.stringify(materials,null,2)+"\n【创作元素结束】":"");
 }
-function composeContinuation(work){
+function composeContinuation(work,requirement=""){
  // Rebuild from the frozen original, not the previous edited version. A paragraph
- // is a nonempty line (with its original following line breaks retained).
+ // ends at the first blank line (with original separators retained).
  const main=work.mainInstruction,original=baseMessage(work);
- const first=main.match(/^[^\r\n]*/)[0];
+ const first=main.split(/\r?\n[ \t]*\r?\n/,1)[0];
  if(!original.startsWith(main))throw Error("原始创作指令与初始消息不匹配");
  const replacement=INSTRUCTION+main.slice(first.length);
  const points=chars(work.text),body=points.slice(-WINDOW).join("");
- return replacement+original.slice(main.length)+"\n\n【创作作品暂存区正文"+(points.length>WINDOW?"（最近30000字符）":"")+"】\n"+body+"\n【正文结束】";
+ return replacement+original.slice(main.length)+"\n\n【创作作品暂存区正文"+(points.length>WINDOW?"（最近30000字符）":"")+"】\n"+body+"\n【正文结束】"+(requirement.trim()?"\n\n【本轮新增创作要求】\n以下要求为本轮续写必须优先落实的创作任务，与原有创作要求冲突时，以本轮新增要求为准。\n在不改写已完成正文的前提下，调整后续剧情，将以下要求融入本轮续写：\n"+requirement:"");
 }
 function isLengthLimit(error){
  const message=String(error?.message||error||"");
@@ -62,9 +62,11 @@ function createWorkArchive(indexedDB){
   }
  };
 }
-function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),getTransport=()=>null}={}){
+function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>root.setTimeout(resolve,ms)),getTransport=()=>null,initialRequirement="",saveRequirement=()=>{}}={}){
  let work=null,round=null,history=[],active=false,enabled=false,failed=false,reserved=false,restoring=false,revision=0,queue=Promise.resolve(),requestNext=null,recording=false;
- const announce=(message="")=>{try{notify({work:work?copy(work):null,active,enabled,message,storageFailed:failed})}catch(e){console.error(e)}};
+ let requirement=String(initialRequirement),requirementRevision=0;
+ function setRequirement(value){requirement=String(value);requirementRevision++;try{saveRequirement(requirement)}catch(e){console.error(e)}announce()}
+ const announce=(message="")=>{try{notify({work:work?copy(work):null,active,enabled,requirement,message,storageFailed:failed})}catch(e){console.error(e)}};
  function fail(e){failed=true;enabled=false;announce("作品本地保存失败，已停止后续自动请求："+String(e?.message||e));}
  function save(includeRound=false){
   const w=copy(work),r=includeRound&&round?copy(round):null;
@@ -144,14 +146,17 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
     // Delay ordinary errors as well as empty outputs to avoid a hot request loop.
     await delay(work.status==="complete"||work.status==="truncated"?750:3000);
     if(!enabled||failed)break;
-    const prompt=composeContinuation(work);
     const current=await startRound();
     if(!enabled||failed){await current.skip();break}
+    const pending=requirement, prompt=composeContinuation(work,pending);
+    if(pending.trim())setRequirement("");
+    const consumedRevision=requirementRevision;
     let result,status="interrupted";
     try{
      result=await requestNext(prompt,new AbortController().signal,current.onText,work.binding||null,bind,baseMessage(work));
      status=typeof result==="string"?"complete":result?.status||"interrupted";
     }catch(e){status=isLengthLimit(e)?"input-limit":"interrupted"}
+    if(pending.trim()&&requirementRevision===consumedRevision&&!["complete","truncated"].includes(status))setRequirement(pending);
     await current.finish(status,typeof result==="string"?result:result?.text);
    }
   }catch(e){fail(e)}
@@ -159,6 +164,7 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
  }
  return {
   isActive:()=>active,
+  setRequirement,
   setRecording(value){recording=!!value},
   async capture(binding,content){
    if(!recording||active||restoring||reserved||failed)return null;
@@ -232,11 +238,15 @@ function createContinuousWriter(archive,notify,{delay=ms=>new Promise(resolve=>r
 root.StudioContinuous={CHECKPOINT,WINDOW,INSTRUCTION,composeContinuation,isLengthLimit,createWorkArchive,createContinuousWriter};
 if(typeof document==="undefined"||document.getElementById("studio-work-panel"))return;
 const panel=document.createElement("details");panel.id="studio-work-panel";
-panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label> <label class="sw-toggle"><input id="sw-record" type="checkbox"> 记录</label><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每500字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写通过原生编辑消息功能提交最近30000字符正文；完整作品仍在本地保存，提问或上下文超限时停止。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
+panel.innerHTML='<summary>创作作品暂存区 <span id="sw-summary">尚无作品</span></summary><div class="sw-body"><label class="sw-toggle"><input id="sw-auto" type="checkbox"> 自动继续创作（每次续写3章）</label> <label class="sw-toggle"><input id="sw-record" type="checkbox"> 记录</label><label style="display:block;margin-top:8px" for="sw-next">下次续写添加要求（仅下一轮生效）</label><textarea id="sw-next" rows="3" style="width:100%;box-sizing:border-box;height:auto;min-height:64px" placeholder="填写下次续写需要优先落实的创作要求"></textarea><p id="sw-status" role="status">仅双阶段创作启用本功能，默认不自动续写。已有作品时，勾选即续写当前作品；新任务可在提取期间勾选。</p><textarea id="sw-text" aria-label="创作作品暂存区正文" placeholder="正文将每500字符保存，支持直接编辑、复制或删除。"></textarea><p class="sw-note">完整作品与每轮原始回答独立保存在本浏览器；续写通过原生编辑消息功能提交最近30000字符正文；完整作品仍在本地保存，提问或上下文超限时停止。疑似重复的流式前缀先保存在原始回答中，确认非重复后追加。关闭网页不会继续运行。</p></div>';
 document.body.append(panel);
 const toggle=panel.querySelector("#sw-auto"),area=panel.querySelector("#sw-text"),status=panel.querySelector("#sw-status"),summary=panel.querySelector("#sw-summary");
+const next=panel.querySelector("#sw-next"),draftKey="studio-next-continuation-v1";
+let draft="";try{draft=root.localStorage.getItem(draftKey)||""}catch(e){console.error(e)}
+next.value=draft;
 let lastId="",editing=false;
 const writer=createContinuousWriter(createWorkArchive(root.indexedDB),e=>{
+ if(next.value!==e.requirement)next.value=e.requirement;
  toggle.checked=e.enabled;toggle.disabled=e.storageFailed;
  area.disabled=!e.work;
  if(e.work){
@@ -250,10 +260,11 @@ const writer=createContinuousWriter(createWorkArchive(root.indexedDB),e=>{
   summary.textContent=count(e.work.text).toLocaleString()+" 字符 · 第"+e.work.roundCount+"轮 · 重复 "+e.work.repeatCount+"/3"+(e.active?" · 进行中":"");
  }
  if(e.message)status.textContent=e.message;
-},{getTransport:()=>typeof root.StudioWorkTransport==="function"?(prompt,signal,emit,binding,onBound,original)=>root.StudioWorkTransport(binding,prompt,emit,onBound,original):null});
+},{initialRequirement:draft,saveRequirement:value=>root.localStorage.setItem(draftKey,value),getTransport:()=>typeof root.StudioWorkTransport==="function"?(prompt,signal,emit,binding,onBound,original)=>root.StudioWorkTransport(binding,prompt,emit,onBound,original):null});
 area.disabled=true;toggle.disabled=true;
 toggle.onchange=()=>writer.setEnabled(toggle.checked);
 const record=panel.querySelector("#sw-record");record.onchange=()=>writer.setRecording(record.checked);
+next.oninput=()=>writer.setRequirement(next.value);
 area.oninput=()=>{editing=true;void writer.edit(area.value);editing=false};
 root.StudioWorks=writer;
 void writer.restore();
